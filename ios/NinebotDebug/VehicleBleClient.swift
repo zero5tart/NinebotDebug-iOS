@@ -94,6 +94,9 @@ public final class VehicleBleClient: NSObject {
     private var poweredOn = false
     private var connectingName: String?
     private var connectCompletion: ((Error?) -> Void)?
+    /// 正在被淘汰的残留系统连接；非空期间的重连属于链路重建，不向 UI 报断开。
+    private var rebuildingPeripheral: CBPeripheral?
+    private var rebuildReconnectScheduled = false
 
     private var savedKey = false
     private var authParameter: [UInt8]?
@@ -156,7 +159,25 @@ public final class VehicleBleClient: NSObject {
             }
             self.peripheral = target
             target.delegate = self
-            self.central.connect(target, options: nil)
+            guard target.state == .connected else {
+                self.central.connect(target, options: nil)
+                return
+            }
+            // 刷机或 App 异常退出后，iOS 仍会保留旧的 GATT 链路（扫描列表显示
+            // 「系统已连接」）。旧链路上的 Encryption2 会话与通知均已失效，车机
+            // 不会应答，直接 connect 只能等到请求超时；因此先在系统层断开，再
+            // 重新建立一条干净的链路（issue #2）。
+            self.listener?.onStatus("检测到系统残留连接，正在重建蓝牙链路…")
+            self.listener?.onLog("reset_stale_link=\(identifier.uuidString)")
+            self.rebuildingPeripheral = target
+            self.central.cancelPeripheralConnection(target)
+            self.cbQueue.asyncAfter(deadline: .now() + 0.6) {
+                // cancel 未回调 didDisconnect 时的兜底重连。
+                guard self.rebuildingPeripheral === target else { return }
+                self.rebuildingPeripheral = nil
+                self.peripheral = target
+                self.central.connect(target, options: nil)
+            }
         }
     }
 
@@ -167,6 +188,9 @@ public final class VehicleBleClient: NSObject {
             self.parser.reset()
         }
         cbQueue.async {
+            // 用户主动断开时取消链路重建，避免 didDisconnect 又把连接接回去。
+            self.rebuildingPeripheral = nil
+            self.rebuildReconnectScheduled = false
             if let peripheral = self.peripheral {
                 self.central.cancelPeripheralConnection(peripheral)
             }
@@ -174,6 +198,14 @@ public final class VehicleBleClient: NSObject {
             self.rx = nil
         }
         listener?.onDisconnected("已断开车辆连接")
+    }
+
+    /// 放弃当前在途请求。自动认证迟迟得不到响应时，用户可以改走临时配对，
+    /// 不必再等超时或看到「上一条 BLE 请求尚未完成」。
+    public func cancelInFlightRequest() {
+        stateQueue.async {
+            self.failPendingLocked(Failure.message("请求已被新的操作取代"))
+        }
     }
 
     public func close() {
@@ -495,6 +527,74 @@ public final class VehicleBleClient: NSObject {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // MARK: - MZ3 30 speed display toggle (DIS 0xFE)
+
+    public func readMz3SpeedToggle(
+        completion: @escaping (Result<Mz3SpeedToggleProtocol.State, Error>) -> Void
+    ) {
+        exchangeMz3SpeedToggle(target: nil, completion: completion)
+    }
+
+    public func setMz3SpeedToggle(
+        unlocked: Bool,
+        completion: @escaping (Result<Mz3SpeedToggleProtocol.State, Error>) -> Void
+    ) {
+        exchangeMz3SpeedToggle(target: unlocked, completion: completion)
+    }
+
+    /// 写入后等待 150 ms 再回读确认，与上游 `exchangeMz3SpeedUnlock` 一致。
+    private func exchangeMz3SpeedToggle(
+        target: Bool?,
+        completion: @escaping (Result<Mz3SpeedToggleProtocol.State, Error>) -> Void
+    ) {
+        stateQueue.async {
+            guard self.authenticated else {
+                completion(.failure(Failure.message("车辆尚未完成 Encryption2 认证")))
+                return
+            }
+            guard !self.otaInProgress, self.pending == nil else {
+                completion(.failure(Failure.message("已有固件或诊断操作正在执行")))
+                return
+            }
+            let readStep = {
+                self.performRequest(
+                    plain: Mz3SpeedToggleProtocol.readRequest(),
+                    initial: false,
+                    predicate: Mz3SpeedToggleProtocol.isReadReply,
+                    timeout: 3
+                ) { result in
+                    switch result {
+                    case .success(let reply):
+                        do {
+                            completion(.success(try Mz3SpeedToggleProtocol.readState(reply)))
+                        } catch {
+                            completion(.failure(error))
+                        }
+                    case .failure(let error):
+                        completion(.failure(error))
+                    }
+                }
+            }
+            guard let target else {
+                readStep()
+                return
+            }
+            self.performRequest(
+                plain: Mz3SpeedToggleProtocol.writeRequest(unlock: target),
+                initial: false,
+                predicate: Mz3SpeedToggleProtocol.isWriteAck,
+                timeout: 3
+            ) { result in
+                switch result {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success:
+                    self.stateQueue.asyncAfter(deadline: .now() + 0.15, execute: readStep)
                 }
             }
         }
@@ -1091,6 +1191,8 @@ extension VehicleBleClient: CBCentralManagerDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        rebuildingPeripheral = nil
+        rebuildReconnectScheduled = false
         listener?.onStatus("GATT 已连接，正在发现服务…")
         peripheral.delegate = self
         peripheral.discoverServices([
@@ -1115,8 +1217,28 @@ extension VehicleBleClient: CBCentralManagerDelegate {
         tx = nil
         rx = nil
         self.peripheral = nil
-        stateQueue.async { self.authenticated = false }
-        listener?.onDisconnected(error?.localizedDescription ?? "车辆蓝牙已断开")
+        let reason = error?.localizedDescription ?? "车辆蓝牙已断开"
+        // 无论主动还是被动断开，都必须结束在途请求并清空解析器。否则 pending
+        // 会一直残留，之后所有操作只会得到「上一条 BLE 请求尚未完成」（issue #2）。
+        stateQueue.async {
+            self.authenticated = false
+            self.failPendingLocked(Failure.message("蓝牙连接已断开：\(reason)"))
+            self.parser.reset()
+        }
+        if rebuildingPeripheral === peripheral {
+            // 这次断开是为淘汰残留链路主动发起的，稍后重连，不向 UI 报断开。
+            self.peripheral = peripheral
+            guard !rebuildReconnectScheduled else { return }
+            rebuildReconnectScheduled = true
+            cbQueue.asyncAfter(deadline: .now() + 0.6) {
+                self.rebuildReconnectScheduled = false
+                guard self.rebuildingPeripheral === peripheral else { return }
+                self.peripheral = peripheral
+                self.central.connect(peripheral, options: nil)
+            }
+            return
+        }
+        listener?.onDisconnected(reason)
     }
 }
 

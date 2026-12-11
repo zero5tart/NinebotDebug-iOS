@@ -53,6 +53,8 @@ final class VehicleHandshakeModel: ObservableObject {
         case speed
         case f2zRescue
         case pBreath
+        case mz3Toggle
+        case mz3TftEgg
         case voltageUnlock
         case voltageStock
         case tftStock
@@ -79,11 +81,19 @@ final class VehicleHandshakeModel: ObservableObject {
     @Published private(set) var lightingParking: LightingProtocol.State?
     @Published private(set) var lightingRunning: LightingProtocol.State?
     @Published private(set) var lightingBusy = false
+    @Published private(set) var mz3SpeedUnlocked: Bool?
+    @Published private(set) var mz3SpeedRaw: UInt16?
+    @Published private(set) var mz3SpeedBusy = false
     @Published var alertMessage: String?
 
     private let scanner = VehicleScanner()
     private let keyStore = PairingKeyStore()
     private lazy var client = VehicleBleClient(listener: self)
+    /// 本次连接是否已用钥匙串密钥自动认证过；precomm 会重复上报身份，
+    /// 不加标记会触发多次 login 并互相抢在途请求。
+    private var autoLoginAttempted = false
+    /// 自动认证失败过的序列号：刷机后旧密钥失效，重连时不再自动重试。
+    private var autoLoginFailedSerial: String?
     private var otaTitle = ""
     private var otaIsTFT = false
     // OTA 剩余时间估算（对应上游 updateOtaRemainingTime）
@@ -145,7 +155,18 @@ final class VehicleHandshakeModel: ObservableObject {
     var hasTFT: Bool { FirmwareLibrary.hasTftFirmware(selectedFirmware) }
     var hasVoltageVariants: Bool { FirmwareLibrary.isMzMixProfile(selectedFirmware) }
     var showsF2zRescue: Bool { FirmwareLibrary.isF2z110Profile(selectedFirmware) }
-    var tftTitle: String { FirmwareLibrary.isF2z110Profile(selectedFirmware) ? "TFT · 原厂 v342" : "TFT · 原厂 v341" }
+    var tftTitle: String {
+        if FirmwareLibrary.isMz3Profile(selectedFirmware)
+            || FirmwareLibrary.isMzMax2025Profile(selectedFirmware) {
+            return "TFT · 原厂 v607"
+        }
+        return FirmwareLibrary.isF2z110Profile(selectedFirmware) ? "TFT · 原厂 v342" : "TFT · 原厂 v341"
+    }
+    /// MZ3 30 可控速度显示（DIS 0xFE）与彩蛋 TFT 仅对 MZ3 30 开放。
+    var supportsMz3SpeedToggle: Bool { FirmwareLibrary.supportsMz3SpeedToggle(selectedFirmware) }
+    var canToggleMz3Speed: Bool {
+        supportsMz3SpeedToggle && isAuthenticated && !mz3SpeedBusy && ota?.running != true
+    }
     /// 独立灯光设置与灯效固件仅对 MZMIX2024（DIS v601）开放。
     var supportsLighting: Bool { FirmwareLibrary.hasLightingSettings(selectedFirmware) }
     var canEditLighting: Bool { supportsLighting && isAuthenticated && !lightingBusy && ota?.running != true }
@@ -178,6 +199,7 @@ final class VehicleHandshakeModel: ObservableObject {
         guard canSelectHit else { return }
         if phase == .scanning { scanner.stop() }
         phase = .connecting
+        autoLoginAttempted = false
         applyFirmwareForVehicle(hit.name)
         log("选择设备 name=\(hit.name) len=\(hit.name.count) model=\(VehicleModelCatalog.displayName(hit.name) ?? "未匹配")"
             + (hit.isConnected ? " [系统已连接]" : ""))
@@ -189,6 +211,9 @@ final class VehicleHandshakeModel: ObservableObject {
         guard identity != nil, !isAuthenticated, !isPairing else { return }
         isPairing = true
         status("正在准备配对…")
+        // 自动认证可能仍占着在途请求（车机刷机后旧密钥不再应答），
+        // 先取消它，避免用户只看到「上一条 BLE 请求尚未完成」。
+        client.cancelInFlightRequest()
         client.pair { result in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -199,6 +224,7 @@ final class VehicleHandshakeModel: ObservableObject {
                         try? self.keyStore.save(key, for: serial)
                         self.log("配对密钥已保存到钥匙串（\(self.maskedSerial(serial))）")
                     }
+                    self.autoLoginFailedSerial = nil
                     self.isAuthenticated = true
                     self.phase = .authenticated
                     self.status("配对及车辆认证成功")
@@ -220,6 +246,9 @@ final class VehicleHandshakeModel: ObservableObject {
         lightingParking = nil
         lightingRunning = nil
         lightingBusy = false
+        mz3SpeedUnlocked = nil
+        mz3SpeedRaw = nil
+        mz3SpeedBusy = false
         phase = .failed
         status(message)
     }
@@ -242,8 +271,13 @@ final class VehicleHandshakeModel: ObservableObject {
     }
 
     private func attemptStoredLogin() {
-        guard let identity, identity.savedKey,
-              let key = keyStore.load(identity.serial) else { return }
+        guard let identity, identity.savedKey else { return }
+        guard autoLoginFailedSerial != identity.serial else {
+            status("本机保存的密钥上次认证失败，请点「临时配对认证」重新配对")
+            return
+        }
+        guard !autoLoginAttempted, let key = keyStore.load(identity.serial) else { return }
+        autoLoginAttempted = true
         status("正在使用本机保存的密钥认证…")
         client.login(key16: key) { result in
             Task { @MainActor [weak self] in
@@ -254,6 +288,7 @@ final class VehicleHandshakeModel: ObservableObject {
                     self.phase = .authenticated
                     self.status("本机密钥认证成功")
                 case .failure(let error):
+                    self.autoLoginFailedSerial = identity.serial
                     self.status("本机密钥失效，请临时配对：\(error.localizedDescription)")
                 }
             }
@@ -333,7 +368,7 @@ final class VehicleHandshakeModel: ObservableObject {
         case .success:
             ota?.percent = 100
             ota?.outcome = "完成 · IAP CRC 已通过"
-            status("\(otaTitle) 完成：IAP CRC 已通过")
+            status("\(otaTitle) 完成：IAP CRC 已通过；若车辆重启，请等仪表亮起后重新连接")
             log("[OTA] completed \(otaTitle)")
         case .failure(let error):
             ota?.outcome = "失败 · \(error.localizedDescription)"
@@ -469,6 +504,18 @@ final class VehicleHandshakeModel: ObservableObject {
                                 sha: FirmwareLibrary.lightingFirmwareSha256,
                                 size: FirmwareLibrary.lightingFirmwareEncryptedSize,
                                 title: "灯效固件 v7")
+        case .mz3Toggle:
+            guard supportsMz3SpeedToggle else { throw FlashError.unsupported("可控速度显示固件仅用于 MZ3 30") }
+            return try assetJob(FirmwareLibrary.mz3ToggleAsset,
+                                sha: FirmwareLibrary.mz3ToggleSha256,
+                                size: FirmwareLibrary.mz3ToggleEncryptedSize,
+                                title: "MZ3 30 可控速度显示固件")
+        case .mz3TftEgg:
+            guard supportsMz3SpeedToggle else { throw FlashError.unsupported("彩蛋 TFT 固件仅用于 MZ3 30") }
+            return try assetJob(FirmwareLibrary.mz3TftEggAsset(for: selectedFirmware),
+                                sha: FirmwareLibrary.mz3TftEggSha256(for: selectedFirmware),
+                                size: FirmwareLibrary.mz3TftEggEncryptedSize(for: selectedFirmware),
+                                title: "MZ3 30 TFT 彩蛋功能固件 v607", tft: true)
         case .voltageUnlock:
             guard let name = FirmwareLibrary.voltageAsset(for: selectedFirmware, stock: false),
                   let sha = FirmwareLibrary.voltageSha256(for: selectedFirmware, stock: false) else {
@@ -642,6 +689,58 @@ final class VehicleHandshakeModel: ObservableObject {
         lightingRunning = settings.running
     }
 
+    // MARK: - MZ3 30 speed display toggle (DIS 0xFE)
+
+    func refreshMz3SpeedToggle() {
+        guard supportsMz3SpeedToggle else { return }
+        guard isAuthenticated else {
+            alertMessage = "车辆尚未完成 Encryption2 认证"
+            return
+        }
+        guard !mz3SpeedBusy, ota?.running != true else { return }
+        mz3SpeedBusy = true
+        client.readMz3SpeedToggle { result in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.mz3SpeedBusy = false
+                switch result {
+                case .success(let state):
+                    self.mz3SpeedUnlocked = state.unlocked
+                    self.mz3SpeedRaw = state.rawValue
+                    self.log(String(format: "[MZ3 SPEED] read DIS[0xFE]=0x%04X unlocked=%@",
+                                    state.rawValue, state.unlocked ? "true" : "false"))
+                case .failure(let error):
+                    self.mz3SpeedUnlocked = nil
+                    self.mz3SpeedRaw = nil
+                    self.status("读取速度显示状态失败：\(error.localizedDescription)。"
+                        + "请确认已写入可控速度显示固件")
+                }
+            }
+        }
+    }
+
+    func setMz3SpeedUnlock(_ unlock: Bool) {
+        guard canToggleMz3Speed else { return }
+        mz3SpeedBusy = true
+        status(unlock ? "正在开启真实速度显示…" : "正在恢复原厂 25 km/h 表显…")
+        client.setMz3SpeedToggle(unlocked: unlock) { result in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.mz3SpeedBusy = false
+                switch result {
+                case .success(let state):
+                    self.mz3SpeedUnlocked = state.unlocked
+                    self.mz3SpeedRaw = state.rawValue
+                    self.status(state.unlocked ? "速度显示已解锁（掉电保持）" : "已恢复原厂 25 km/h 表显")
+                    self.log(String(format: "[MZ3 SPEED] set unlocked=%@ DIS[0xFE]=0x%04X",
+                                    state.unlocked ? "true" : "false", state.rawValue))
+                case .failure(let error):
+                    self.status("切换速度显示失败：\(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     func status(_ text: String) {
@@ -690,6 +789,7 @@ extension VehicleHandshakeModel: VehicleBleClient.Listener {
             self.isAuthenticated = true
             self.phase = .authenticated
             if self.supportsLighting { self.reloadLighting() }
+            if self.supportsMz3SpeedToggle { self.refreshMz3SpeedToggle() }
         }
     }
 

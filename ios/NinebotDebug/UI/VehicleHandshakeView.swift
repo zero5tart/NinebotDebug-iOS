@@ -28,6 +28,7 @@ struct VehicleHandshakeView: View {
                     probeCard
                     customCard
                     if model.supportsLighting { lightingCard }
+                    if model.supportsMz3SpeedToggle { mz3SpeedCard }
                     lightCard
                     logCard
                 }
@@ -287,6 +288,13 @@ struct VehicleHandshakeView: View {
                 operation(.pBreath, icon: "lightbulb", title: "DIS · 灯效固件 v7",
                           detail: "MZMIX2024 独立 P 档 / 行车灯调色所需", destructive: true)
             }
+            if model.supportsMz3SpeedToggle {
+                Divider()
+                operation(.mz3Toggle, icon: "speedometer", title: "DIS · MZ3 30 可控速度显示",
+                          detail: "默认不解锁 · 刷入后可在上方开关实时切换", destructive: true)
+                operation(.mz3TftEgg, icon: "sparkles", title: "TFT · MZ3 30 彩蛋功能 v607",
+                          detail: "车机菜单新增「彩蛋功能」开关 · 需先刷可控速度 DIS", destructive: true)
+            }
             if model.hasVoltageVariants {
                 Divider()
                 operation(.voltageUnlock, icon: "textformat.123", title: "DIS · 显示解锁 + 时间电压",
@@ -402,6 +410,40 @@ struct VehicleHandshakeView: View {
     }
 
     // MARK: - Light
+
+    private var mz3SpeedCard: some View {
+        Card(title: "MZ3 30 速度显示", subtitle: "DIS[0xFE] 可控开关 · 掉电保持") {
+            Toggle(isOn: Binding(
+                get: { model.mz3SpeedUnlocked ?? false },
+                set: { model.setMz3SpeedUnlock($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("真实速度显示").font(.subheadline.weight(.medium))
+                    Text(model.mz3SpeedUnlocked == nil
+                         ? "尚未读取（需先刷入可控速度显示固件）"
+                         : (model.mz3SpeedUnlocked == true ? "已解锁" : "原厂 25 km/h 表显"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!model.canToggleMz3Speed || model.mz3SpeedUnlocked == nil)
+            HStack {
+                Button("刷新") { model.refreshMz3SpeedToggle() }
+                    .buttonStyle(.bordered)
+                    .disabled(!model.canToggleMz3Speed)
+                if model.mz3SpeedBusy { ProgressView().controlSize(.small) }
+                Spacer()
+                if let raw = model.mz3SpeedRaw {
+                    Text(String(format: "DIS[0xFE]=0x%04X", raw))
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            Text("提示：必须使用「可控速度显示固件」才生效，使用其他固件可能导致未知后果")
+                .font(.caption2)
+                .foregroundStyle(Theme.warning)
+        }
+    }
 
     private var lightingCard: some View {
         Card(title: "灯光设置", subtitle: "P 档灯 / 行车灯 · 仅 MZMIX2024") {
@@ -536,6 +578,18 @@ private struct FlashPrompt: Identifiable {
                     + "写入灯效固件 v7 后可使用 P 档灯、行车灯独立调色；设置仅本次开机有效。\n\n"
                     + "请确认本车仪表型号一致，写入期间保持车辆上电。"
             }
+            if kind == .mz3Toggle {
+                text = "目标：MZ3 30 DIS 仪表控制器\n\n"
+                    + "写入后可在 App 内实时切换是否解锁速度显示，默认不解锁；"
+                    + "状态写入仪表非易失存储，掉电保持。\n\n"
+                    + "写入期间保持车辆上电，不要锁车或断开蓝牙。"
+            }
+            if kind == .mz3TftEgg {
+                text = "目标：MZ3 30 TFT 显示屏（v607 / v2.5.15）\n\n"
+                    + "在车机「设置」菜单新增「彩蛋功能」开关，与 DIS[0xFE] 双向同步；"
+                    + "需先刷入配套的可控速度显示 DIS 固件，否则开关不会生效。\n\n"
+                    + "写入期间保持车辆上电，不要锁车或断开蓝牙。"
+            }
             return text
         case .second:
             return "即将向 \(target) 写入固件。\n\n再次确认继续写入。"
@@ -544,7 +598,7 @@ private struct FlashPrompt: Identifiable {
 
     private var targetLabel: String {
         switch kind {
-        case .tftStock, .customTFT: return "TFT 板 0x23"
+        case .tftStock, .customTFT, .mz3TftEgg: return "TFT 板 0x23"
         default: return "DIS 板 0x01"
         }
     }

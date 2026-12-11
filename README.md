@@ -3,9 +3,8 @@
 `NinebotDebug`（Android / Java，5127 行）的 **iOS 移植版**：业务代码 1:1 对齐，界面用 SwiftUI 重做。
 
 - 原始 Android 实现（Java）：**EVWD1337** — [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug)
-- iOS 移植（SwiftUI + CoreBluetooth）：**JiuJiuyu77** — [JiuJiuyu77/NinebotDebug-iOS](https://github.com/JiuJiuyu77/NinebotDebug-iOS)
-- 本仓库：在 JiuJiuyu77 移植版基础上修复实车连接闪退、加入一键出包，并完成 MZ3 30 实车验证
-- 同步上游：EVWD1337 **v2.8.1**（MZMIX2024 灯效固件升级 v7；Android 界面重做与更新检查不适用于 iOS）
+- 本仓库：在现有 iOS 移植版基础上修复实车连接闪退、加入一键出包，并完成 MZ3 30 实车验证
+- 同步上游：EVWD1337 **v2.8.2**（MZ3 30 可控速度显示与彩蛋 TFT v607、CZ90、MZMAX2025 候选方案）
 
 只包含 Android 工具本身的功能，不再合并投屏 / BFG 校准等其他项目。
 
@@ -18,10 +17,12 @@
 | Encryption2 身份读取与认证 | `NinebotEncryption2` | 同名同算法（含预通信掩码、counter、MAC） |
 | 临时配对（车辆按键确认） | `pair()`：3 次前导 + 32 字节 secret + 60 秒超时 | 同名方法、同样时序 |
 | 配对密钥保存 | Android Keystore + SharedPreferences | iOS 钥匙串（按车架号） |
-| 固件型号下拉 | `MaterialAutoCompleteTextView` + `PopupWindow` | 系统选择对话框（新增 MZ110 2025，复用 MZ MIX 25 固件） |
-| DIS 原厂 / 速度解锁 / 时间电压 V1/V2 | `confirmDis*Ota()` | 7 种方案（含 F2z 110 / F2z 110 Max）、同样两次确认 |
+| 固件型号下拉 | `MaterialAutoCompleteTextView` + `PopupWindow` | 系统选择对话框（11 种方案，含 MZ110 2025、CZ90、MZMAX2025） |
+| DIS 原厂 / 速度解锁 / 时间电压 V1/V2 | `confirmDis*Ota()` | 全部车型，同样两次确认 |
 | F2Z 救砖固件（仅 F2z 110） | `confirmF2zRescueOta()` | 同名入口，独立资产与提示 |
-| TFT 原厂固件 | `confirmTftOta()` | MzMIX 系列 v341、F2z 110 v342 |
+| TFT 原厂固件 | `confirmTftOta()` | MzMIX v341、F2z 110 v342、MZ3 30 / MZMAX2025 v607 |
+| MZ3 30 可控速度显示 | `confirmDisMz3ToggleOta()` + DIS[0xFE] | 写入后可实时开关速度显示，掉电保持 |
+| MZ3 30 彩蛋功能 TFT | `confirmTftMz3EggOta()` | 车机菜单「彩蛋功能」与 DIS[0xFE] 双向同步 |
 | 独立灯光设置（仅 MZMIX2024） | `LightingProtocol`（0xF1） | P 档灯 / 行车灯，单色/爆闪/呼吸 + RGB 调色 |
 | 灯效固件 v7 | `confirmPBreathFirmwareOta()` | 同资产同 SHA-256，写入 DIS 后解锁灯光设置 |
 | OTA 剩余时间估算 | `updateOtaRemainingTime()`（平滑分包速率） | 同名逻辑，写在进度详情里 |
@@ -47,7 +48,7 @@ ios/NinebotDebug/             应用层（CoreBluetooth + SwiftUI）
   PairingKeyStore.swift       配对密钥（钥匙串）
   VehicleHandshakeModel.swift 界面状态机
   UI/                         新界面（SwiftUI）
-  Resources/                  22 个内置 DIS/TFT/灯效固件（含 FZ330、F2z、F2Z 救砖、灯光 v7）
+  Resources/                  28 个内置 DIS/TFT/灯效固件（含 FZ330、CZ90、MZ3 v607、F2Z 救砖、灯光 v7）
 Tests/NinebotDebugCoreTests/  Java 生成的逐字节向量 + 目录/帧测试
 docs/PORTING.md               逐文件对照与平台差异
 ```
@@ -120,10 +121,10 @@ Token 权限：
 
 | 项 | 结果 |
 |---|---|
-| `swift test` | **33/33 通过**（Java 向量 + 目录 + 帧 + ACK + 灯效协议 + 读回探测 + MZ110 方案 + MD5/SHA-1） |
+| `swift test` | **38/38 通过**（Java 向量 + 目录 + 帧 + ACK + 灯效 + MZ3 开关 + 读回探测 + MD5/SHA-1） |
 | iOS 编译 | Xcode 27.2 / iOS SDK 27.2 · **BUILD SUCCEEDED** |
-| 固件资源 | 22 个 .bin 已进 bundle（约 12 MB 的 IPA） |
-| IPA SHA-256 | 本地构建示例 `33394fd312adf9b3176123feb20747a3e35b71f8c9c5d42266f3e6866ac85bf6`（CI 产物 SHA 见 Release 附件） |
+| 固件资源 | 28 个 .bin 已进 bundle |
+| IPA SHA-256 | 本地构建示例 `6599e8186036309b39722d282a2529f5981a2a439c58091a13e635c03304e0ed`（CI 产物 SHA 见 Release 附件） |
 
 ## 实车验证
 
@@ -143,9 +144,6 @@ Token 权限：
 ## 致谢
 
 - **EVWD1337**：原始 Android（Java）实现与协议/固件资料 — [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug)
-- **JiuJiuyu77**：在此基础上完成 iOS 移植（SwiftUI + CoreBluetooth）— [JiuJiuyu77/NinebotDebug-iOS](https://github.com/JiuJiuyu77/NinebotDebug-iOS)
 - **bit-tiger-RX**：新增 MZ110 2025（2PDD）方案并完成 MZ110 实车验证，贡献实验性 DIS 固件读回探测（PR #1）— [bit-tiger-RX](https://github.com/bit-tiger-RX)
-- **Jun28-CncU**：一键出包（Actions 自动构建 + 滚动 Release + `publish.sh`）思路参考 — [Jun28-CncU/NinebotDebug-iOS](https://github.com/Jun28-CncU/NinebotDebug-iOS)
-- **恒归雨、荧**：固件测试；**兵尐**：FZ330 固件
 
-本仓库在 JiuJiuyu77 的移植版上修复了实车连接闪退问题，补充了一键出包流程，并完成 MZ3 30 实车验证。
+本仓库在现有 iOS 移植版上修复了实车连接闪退问题，补充了一键出包流程，并完成 MZ3 30 实车验证。
