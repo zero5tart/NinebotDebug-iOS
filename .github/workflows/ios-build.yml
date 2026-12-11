@@ -59,6 +59,13 @@ jobs:
           git tag -f latest "$GITHUB_SHA"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" refs/tags/latest
 
+      - name: Delete previous rolling release (keep tag)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest --yes --cleanup-tag=false || true
+
       - name: Publish rolling release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: ncipollo/release-action@v1
@@ -66,7 +73,7 @@ jobs:
           tag: latest
           name: Latest unsigned build
           body: |
-            自动构建的未签名 IPA（build ${{ github.run_number }}）。
+            自动构建的未签名 IPA（build ${{ github.run_number }} · 提交 ${{ github.sha }} · ${{ github.event.head_commit.timestamp }}）。
             安装需自行签名（Sideloadly / AltStore / ESign）；写入固件有风险。
           artifacts: "out/NinebotDebug-unsigned.ipa,out/NinebotDebug-unsigned.ipa.sha256"
           allowUpdates: true
