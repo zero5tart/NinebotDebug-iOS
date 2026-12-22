@@ -55,7 +55,8 @@ final class VehicleHandshakeModel: ObservableObject {
         case pBreath
         case mz3Toggle
         case mz3TftEgg
-        case mzMixPowerPanel
+        case mzMixTftMenu
+        case nzMixBoost
         case tftStock
         case customDIS
         case customTFT
@@ -157,7 +158,9 @@ final class VehicleHandshakeModel: ObservableObject {
 
     var firmwareProfileLabel: String { FirmwareLibrary.operationProfileLabel(selectedFirmware) }
     var hasTFT: Bool { FirmwareLibrary.hasTftFirmware(selectedFirmware) }
-    var hasStockFirmware: Bool { FirmwareLibrary.stockAsset(for: selectedFirmware) != nil }
+    /// MMax110MK2 只提供原厂包，没有独立的解速固件。
+    var supportsSpeedFirmware: Bool { FirmwareLibrary.hasSpeedFirmware(selectedFirmware) }
+    var showsNzMixBoost: Bool { FirmwareLibrary.isNzMixProfile(selectedFirmware) }
     var showsF2zRescue: Bool { FirmwareLibrary.isF2z110Profile(selectedFirmware) }
     var tftTitle: String {
         if FirmwareLibrary.isMz3Profile(selectedFirmware)
@@ -185,12 +188,22 @@ final class VehicleHandshakeModel: ObservableObject {
         isThirdPartySpeed ? "第三方用户上传固件" : nil
     }
     var speedOperationTitle: String {
-        FirmwareLibrary.isNzMixProfile(selectedFirmware) ? "DIS · 第三方显示固件 v3.14" : "DIS · 速度解锁"
+        switch true {
+        case FirmwareLibrary.isVzMixProfile(selectedFirmware): return "DIS · VZ MIX v3.2.7 解速"
+        case FirmwareLibrary.isMz1Profile(selectedFirmware): return "DIS · MZ1 30 解速 + KW"
+        case FirmwareLibrary.isMmax110Mk2Profile(selectedFirmware): return "DIS · 暂无独立解速固件"
+        case FirmwareLibrary.isNzMixProfile(selectedFirmware): return "DIS · 第三方显示固件 V1.3.14"
+        default: return "DIS · 速度解锁"
+        }
     }
     var speedOperationDetail: String {
-        FirmwareLibrary.isNzMixProfile(selectedFirmware)
-            ? "第三方显示修改 · 格式与兼容性尚未实车验证"
-            : "只解除速度显示上限 · \(selectedFirmware)"
+        switch true {
+        case FirmwareLibrary.isVzMixProfile(selectedFirmware): return "第三方用户上传 · 尚未实车验证"
+        case FirmwareLibrary.isMz1Profile(selectedFirmware): return "第三方用户上传 · 解速 + KW · 尚未实车验证"
+        case FirmwareLibrary.isMmax110Mk2Profile(selectedFirmware): return "MMax110MK2 仅提供原厂固件"
+        case FirmwareLibrary.isNzMixProfile(selectedFirmware): return "第三方显示修改 · 格式与兼容性尚未实车验证"
+        default: return "只解除速度显示上限 · \(selectedFirmware)"
+        }
     }
 
     var lightHex: String { String(format: "#%06X", lightColor & 0xFFFFFF) }
@@ -512,15 +525,19 @@ final class VehicleHandshakeModel: ObservableObject {
     private func firmwareJob(_ kind: FirmwareKind) throws -> FirmwareJob {
         switch kind {
         case .stock:
-            guard hasStockFirmware else { throw FlashError.unsupported("当前方案没有原厂恢复包") }
             return try assetJob(FirmwareLibrary.stockAsset(for: selectedFirmware),
                                 sha: FirmwareLibrary.stockSha256(for: selectedFirmware),
                                 size: FirmwareLibrary.disEncryptedSize(for: selectedFirmware),
                                 title: "\(selectedFirmware) 原厂固件")
         case .speed:
-            let title = FirmwareLibrary.isNzMixProfile(selectedFirmware)
-                ? "NZMIX 第三方显示固件 v3.14"
-                : "\(selectedFirmware) 速度解锁固件"
+            guard supportsSpeedFirmware else { throw FlashError.unsupported("当前车型暂无独立的 DIS 解速固件") }
+            let title: String
+            switch true {
+            case FirmwareLibrary.isNzMixProfile(selectedFirmware): title = "NZMIX 第三方显示固件 V1.3.14"
+            case FirmwareLibrary.isVzMixProfile(selectedFirmware): title = "VZ MIX v3.2.7 解速固件"
+            case FirmwareLibrary.isMz1Profile(selectedFirmware): title = "MZ1 30 v2.0.4 解速 + KW 固件"
+            default: title = "\(selectedFirmware) 速度解锁固件"
+            }
             return try assetJob(FirmwareLibrary.speedAsset(for: selectedFirmware),
                                 sha: FirmwareLibrary.speedSha256(for: selectedFirmware),
                                 size: FirmwareLibrary.disEncryptedSize(for: selectedFirmware),
@@ -535,7 +552,7 @@ final class VehicleHandshakeModel: ObservableObject {
             return try assetJob(FirmwareLibrary.lightingFirmwareAsset,
                                 sha: FirmwareLibrary.lightingFirmwareSha256,
                                 size: FirmwareLibrary.lightingFirmwareEncryptedSize,
-                                title: "灯效固件 v12")
+                                title: "DIS 菜单配套固件 v14 TFT R4")
         case .mz3Toggle:
             guard supportsMz3SpeedToggle else { throw FlashError.unsupported("可控速度显示固件仅用于 MZ3 30") }
             return try assetJob(FirmwareLibrary.mz3ToggleAsset,
@@ -548,12 +565,18 @@ final class VehicleHandshakeModel: ObservableObject {
                                 sha: FirmwareLibrary.mz3TftEggSha256(for: selectedFirmware),
                                 size: FirmwareLibrary.mz3TftEggEncryptedSize(for: selectedFirmware),
                                 title: "MZ3 30 TFT 彩蛋功能固件 v607", tft: true)
-        case .mzMixPowerPanel:
-            guard supportsLighting else { throw FlashError.unsupported("功率面板仅适用于 MZMIX2024") }
-            return try assetJob(FirmwareLibrary.mzMixPowerPanelAsset,
-                                sha: FirmwareLibrary.mzMixPowerPanelSha256,
-                                size: FirmwareLibrary.mzMixPowerPanelEncryptedSize,
-                                title: "MZMIX2024 TFT 电压·电流·功率面板 v17", tft: true)
+        case .mzMixTftMenu:
+            guard supportsLighting else { throw FlashError.unsupported("菜单固件仅适用于 MZMIX2024") }
+            return try assetJob(FirmwareLibrary.mzMixTftMenuAsset,
+                                sha: FirmwareLibrary.mzMixTftMenuSha256,
+                                size: FirmwareLibrary.mzMixTftMenuEncryptedSize,
+                                title: "MZMIX2024 TFT 菜单固件 v19.4", tft: true)
+        case .nzMixBoost:
+            guard showsNzMixBoost else { throw FlashError.unsupported("该固件仅用于 NZMIX") }
+            return try assetJob(FirmwareLibrary.nzMixBoostAsset(for: selectedFirmware),
+                                sha: FirmwareLibrary.nzMixBoostSha256(for: selectedFirmware),
+                                size: FirmwareLibrary.disEncryptedSize(for: selectedFirmware),
+                                title: "NZMIX \(FirmwareLibrary.nzMixBoostLabel)")
         case .tftStock:
             guard hasTFT else { throw FlashError.unsupported("当前方案没有内置 TFT 固件") }
             return try assetJob(FirmwareLibrary.tftAsset(for: selectedFirmware),
@@ -657,7 +680,7 @@ final class VehicleHandshakeModel: ObservableObject {
                     self.log("[灯光] 读取 P=\(LightingProtocol.modeName(settings.parking.mode))"
                         + " / 行车=\(LightingProtocol.modeName(settings.running.mode))")
                 case .failure(let error):
-                    self.status("读取灯效失败：\(error.localizedDescription)。请确认已写入灯效固件 v12")
+                    self.status("读取灯效失败：\(error.localizedDescription)。请确认已写入 DIS v14 TFT R4 固件")
                 }
             }
         }
@@ -742,7 +765,7 @@ final class VehicleHandshakeModel: ObservableObject {
                     self.log("[DISPLAY CAP] read enabled=\(enabled)")
                 case .failure(let error):
                     self.displayCapEnabled = nil
-                    self.status("读取显示上限失败：\(error.localizedDescription)。请确认已写入灯效固件 v12")
+                    self.status("读取显示上限失败：\(error.localizedDescription)。请确认已写入 DIS v14 TFT R4 固件")
                 }
             }
         }

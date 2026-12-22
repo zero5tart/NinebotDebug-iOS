@@ -10,6 +10,7 @@ public enum FirmwareLibrary {
     public static let mzMax2025 = "MZMAX2025"
     public static let mz3_30 = "MZ3 30"
     public static let mmax2_110P = "Mmax2 110P"
+    public static let mmax110Mk2 = "MMax110MK2"
     public static let mzMix25 = "MZ MIX 25"
     public static let mz110_25 = "MZ110 2025"
     public static let f2z110 = "F2z 110"
@@ -19,10 +20,13 @@ public enum FirmwareLibrary {
     public static let cz90 = "Cz90"
     public static let nzMix = "NZMIX"
     public static let f90m = "F90M / 老款 FZMix"
+    public static let vzMix = "VZ MIX"
+    public static let mz1_30 = "MZ1 30"
 
     public static let profiles = [mzMixV1, mzMax2025, mz3_30, fz330, fz3_110,
-                                  mmax2_110P, mzMix25, mz110_25, f2z110, f2z110Max,
-                                  cz90, nzMix, f90m]
+                                  mmax2_110P, mmax110Mk2, mzMix25, mz110_25,
+                                  f2z110, f2z110Max, cz90, nzMix, f90m,
+                                  vzMix, mz1_30]
 
     // MARK: - Assets and hashes
 
@@ -72,10 +76,11 @@ public enum FirmwareLibrary {
     public static let tftStockAsset = "TFT_Z019CYX25E8C8297_v341_blueEncrypt.bin"
     public static let tftStockSha256 = "6610f143cc2c11b0ede7815db923e775f0751aea42653995b7eb063c02583bfa"
     public static let tftEncryptedSize = 1_791_280
-    /// MZMIX2024 TFT v341 电压、电流、功率面板 v17。
-    public static let mzMixPowerPanelAsset = "TFT_Z019CYX25E8C8297_v341_power_panel_v17_blueEncrypt.bin"
-    public static let mzMixPowerPanelSha256 = "5d0d1864988425474c3e712601915f7e7b07e0c43cdfce8267c58a31862a8310"
-    public static let mzMixPowerPanelEncryptedSize = 1_796_400
+    /// MZMIX2024 TFT v341 菜单固件 v19.4（电压/电流/功率 + 车辆设置）。
+    /// 必须与 DIS v14 TFT R4 配套刷写，否则设置菜单无法通讯。
+    public static let mzMixTftMenuAsset = "TFT_Z019CYX25E8C8297_v341_practical_v19_4_blueEncrypt.bin"
+    public static let mzMixTftMenuSha256 = "f18b363b4e31bec5e6acc3a830b90d7d8941900da47ac7914f30b1b695bedd76"
+    public static let mzMixTftMenuEncryptedSize = 1_812_784
 
     // F2z 110（v865）：TFT v342、原厂、救砖、解速。
     // 资源文件名沿用上游的 110MAX 前缀，但只归属 F2z 110 方案。
@@ -118,26 +123,52 @@ public enum FirmwareLibrary {
     public static let cz90SpeedSha256 = "657e0498c52c3b9372eb41b84afc8543b04ec82545c63aaaa23d6df0c9bae927"
     public static let cz90EncryptedSize = 438_024
 
-    // NZMIX：Zeus / 第三方用户上传，格式与目标板兼容性尚未实车验证。
-    public static let nzMixStockAsset = "NZMIX_DIS_v318_stock.bin"
-    public static let nzMixStockSha256 = "1e38af0528ecd3727ba160701afa93f089bee0ffbb3f7b97a86c382d15760cd5"
+    // NZMIX V1.3.14：第三方用户上传，格式与目标板兼容性尚未实车验证。
+    public static let nzMixStockAsset = "NZMIX_DIS_v314_stock.bin"
+    public static let nzMixStockSha256 = "3ac421aebd2fadc6026a8daa559b51108f7b76c91d9940c55c7da5866c98d380"
     public static let nzMixDisplayAsset = "NZMIX_DIS_v314_displayv4.bin"
     public static let nzMixDisplaySha256 = "d074a84e0ce663bb2f620964222ac7c4d69b177df6d53a136374b70f42503d67"
+    /// 第三方「加速紫色爆闪解25」固件，与解速包共用板型尺寸。
+    public static let nzMixBoostAsset = "NZMIX_DIS_ThirdParty_PurpleStrobe.bin"
+    public static let nzMixBoostSha256 = "6066979f355701cf663248c2269c828cb62013d2e1369154fe588c48b19c8747"
+    public static let nzMixBoostLabel = "加速紫色爆闪解25"
     public static let nzMixEncryptedSize = 102_408
 
-    // F90M / 老款 FZMix：仅有第三方速度包，没有原厂恢复包。
+    // F90M / 老款 FZMix DIS V2.5.11：第三方上传，原厂与解速均提供。
+    public static let f90mStockAsset = "F90M_DIS_v2_5_11_stock.bin"
+    public static let f90mStockSha256 = "f81b55eac73154d1d172dd04fd499adad5d2af99d95bb5639476117db5721e17"
     public static let f90mSpeedAsset = "F90M_DIS_v2_5_11_speed.bin"
     public static let f90mSpeedSha256 = "a55c25797249abb41282b1095c1d096d46562d8d8e8e663c3e4d99c56ea9a12c"
     public static let f90mEncryptedSize = 103_688
+
+    // VZ MIX DIS v3.2.7（第三方用户上传）：原厂 + 解速。
+    public static let vzMixStockAsset = "VZMIX_DIS_v3_2_7_stock.bin"
+    public static let vzMixStockSha256 = "c6fec3c61b19a26b4b8e0c13e858a9d1d9ef21780ac816309944a8869b08734c"
+    public static let vzMixSpeedAsset = "VZMIX_DIS_v3_2_7_speed.bin"
+    public static let vzMixSpeedSha256 = "99d1da481d9b840d6dc93832f6f8b0e861500fe8c97161cdbf709e387fe23e62"
+    public static let vzMixEncryptedSize = 99_888
+
+    // MZ1 30 DIS v2.0.4（第三方用户上传）：原厂 + 解速 KW 固件。
+    public static let mz1StockAsset = "MZ1_30_DIS_v2_0_4_stock.bin"
+    public static let mz1StockSha256 = "01f9ae9a0d97ad2ec249cd91a7e3d6f72966a82d85221165a961a26fa35de80b"
+    public static let mz1SpeedAsset = "MZ1_30_DIS_v2_0_4_speed_kw.bin"
+    public static let mz1SpeedSha256 = "af40988b50df9ca53ca9f7d3587661e673ca4394d25ab6a44b678f5dbd1028d5"
+    public static let mz1EncryptedSize = 367_104
+
+    // MMax110 Mk2（2VDA，第三方用户上传）：只有原厂包，暂无独立解速固件。
+    public static let mmax110Mk2StockAsset = "MMAX110_MK2_stock.bin"
+    public static let mmax110Mk2StockSha256 = "ebfda3f868fcdd394e24c63cf28a8d69da78b1d9cd8ca5d5e1b7e5a50c9cbb86"
+    public static let mmax110Mk2EncryptedSize = 434_656
 
     // MZMAX2025：候选 DIS（未测试），原厂恢复复用 MZ MIX 25 资产。
     public static let mzMax2025CandidateAsset = "MZMAX2025_DIS_candidate.bin"
     public static let mzMax2025CandidateSha256 = "1193810dc6e84fab9ebcdbff7bb91c771389c7f80ccad8a0d03e89953274480b"
     public static let mzMax2025CandidateSize = 412_736
 
-    /// MZMIX2024 独立灯效、可调爆闪与 0xF7 显示修复所需 DIS 固件 v12。
-    public static let lightingFirmwareAsset = "DIS_v601_v4_Lighting_BLE_v12_DisplayFix_blueEncrypt.bin"
-    public static let lightingFirmwareSha256 = "7478532c51c43a8bd57964f1f51de03bf58fbbbdc72ef06936a63b15ad061f46"
+    /// MZMIX2024 DIS v14 TFT R4：独立灯效、可调爆闪、0xF7 显示修复，
+    /// 并作为 TFT 菜单固件 v19.4 的配套 DIS（车辆设置通讯）。
+    public static let lightingFirmwareAsset = "DIS_v601_v4_Lighting_BLE_v14_Settings_TFT_R4_blueEncrypt.bin"
+    public static let lightingFirmwareSha256 = "77c36de59ecd2dcea6e660bf70fddbd4611982922536879fa5ba96feeff4fd5c"
     public static let lightingFirmwareEncryptedSize = 392_968
 
     // MARK: - Profile predicates (Android: isMzMixProfile ...)
@@ -174,6 +205,17 @@ public enum FirmwareLibrary {
 
     public static func isF90mProfile(_ firmware: String) -> Bool { firmware == f90m }
 
+    public static func isMmax110Mk2Profile(_ firmware: String) -> Bool { firmware == mmax110Mk2 }
+
+    public static func isVzMixProfile(_ firmware: String) -> Bool { firmware == vzMix }
+
+    public static func isMz1Profile(_ firmware: String) -> Bool { firmware == mz1_30 }
+
+    /// MMax110 Mk2 只有原厂包，没有独立的解速固件。
+    public static func hasSpeedFirmware(_ firmware: String) -> Bool {
+        !isMmax110Mk2Profile(firmware)
+    }
+
     /// 独立灯光设置只对 MZMIX2024（DIS v601）生效。
     public static func hasLightingSettings(_ firmware: String) -> Bool {
         firmware == mzMixV1
@@ -183,6 +225,7 @@ public enum FirmwareLibrary {
         isMmax2Profile(firmware) || isMzMix25Profile(firmware) || isMz110Profile(firmware)
             || isCz90Profile(firmware) || isMzMax2025Profile(firmware)
             || isNzMixProfile(firmware) || isF90mProfile(firmware)
+            || isVzMixProfile(firmware) || isMz1Profile(firmware)
     }
 
     public static func hasTftFirmware(_ firmware: String) -> Bool {
@@ -197,10 +240,13 @@ public enum FirmwareLibrary {
     }
 
     public static func operationProfileLabel(_ firmware: String) -> String {
-        if isF90mProfile(firmware) { return "F90M / 老款 FZMix DIS v2.5.11" }
-        if isNzMixProfile(firmware) { return "NZMIX DIS v3.14 / v3.18" }
+        if isVzMixProfile(firmware) { return "VZ MIX DIS v3.2.7" }
+        if isMz1Profile(firmware) { return "MZ1 30 DIS v2.0.4" }
+        if isF90mProfile(firmware) { return "F90M / 老款 FZMix DIS V2.5.11" }
+        if isNzMixProfile(firmware) { return "NZMIX DIS V1.3.14" }
         if isFz3Profile(firmware) { return "Fz3 110 DIS v14.1.11" }
         if isMmax2Profile(firmware) { return "Mmax2 110P v6.4.1" }
+        if isMmax110Mk2Profile(firmware) { return "MMax110MK2" }
         if isMzMix25Profile(firmware) { return "MZ MIX 25 v3.1.5" }
         if isMz110Profile(firmware) { return "MZ110 2025 v3.1.5（复用 MZ MIX 25）" }
         if isMz3Profile(firmware) { return "MZ3 30" }
@@ -215,6 +261,10 @@ public enum FirmwareLibrary {
     // MARK: - Asset selection
 
     public static func stockAsset(for firmware: String) -> String? {
+        if isVzMixProfile(firmware) { return vzMixStockAsset }
+        if isMz1Profile(firmware) { return mz1StockAsset }
+        if isF90mProfile(firmware) { return f90mStockAsset }
+        if isMmax110Mk2Profile(firmware) { return mmax110Mk2StockAsset }
         if isNzMixProfile(firmware) { return nzMixStockAsset }
         if isFz3Profile(firmware) { return fz3StockAsset }
         if isMzMax2025Profile(firmware) { return mzMix25StockAsset }
@@ -231,6 +281,10 @@ public enum FirmwareLibrary {
     }
 
     public static func stockSha256(for firmware: String) -> String? {
+        if isVzMixProfile(firmware) { return vzMixStockSha256 }
+        if isMz1Profile(firmware) { return mz1StockSha256 }
+        if isF90mProfile(firmware) { return f90mStockSha256 }
+        if isMmax110Mk2Profile(firmware) { return mmax110Mk2StockSha256 }
         if isNzMixProfile(firmware) { return nzMixStockSha256 }
         if isFz3Profile(firmware) { return fz3StockSha256 }
         if isMzMax2025Profile(firmware) { return mzMix25StockSha256 }
@@ -247,6 +301,8 @@ public enum FirmwareLibrary {
     }
 
     public static func speedAsset(for firmware: String) -> String? {
+        if isVzMixProfile(firmware) { return vzMixSpeedAsset }
+        if isMz1Profile(firmware) { return mz1SpeedAsset }
         if isF90mProfile(firmware) { return f90mSpeedAsset }
         if isNzMixProfile(firmware) { return nzMixDisplayAsset }
         if isFz3Profile(firmware) { return fz3SpeedAsset }
@@ -264,6 +320,8 @@ public enum FirmwareLibrary {
     }
 
     public static func speedSha256(for firmware: String) -> String? {
+        if isVzMixProfile(firmware) { return vzMixSpeedSha256 }
+        if isMz1Profile(firmware) { return mz1SpeedSha256 }
         if isF90mProfile(firmware) { return f90mSpeedSha256 }
         if isNzMixProfile(firmware) { return nzMixDisplaySha256 }
         if isFz3Profile(firmware) { return fz3SpeedSha256 }
@@ -281,6 +339,9 @@ public enum FirmwareLibrary {
     }
 
     public static func disEncryptedSize(for firmware: String) -> Int? {
+        if isVzMixProfile(firmware) { return vzMixEncryptedSize }
+        if isMz1Profile(firmware) { return mz1EncryptedSize }
+        if isMmax110Mk2Profile(firmware) { return mmax110Mk2EncryptedSize }
         if isF90mProfile(firmware) { return f90mEncryptedSize }
         if isNzMixProfile(firmware) { return nzMixEncryptedSize }
         if isFz3Profile(firmware) { return fz3EncryptedSize }
@@ -304,6 +365,15 @@ public enum FirmwareLibrary {
 
     public static func rescueSha256(for firmware: String) -> String? {
         isF2z110Profile(firmware) ? f2z110RescueSha256 : nil
+    }
+
+    /// NZMIX 第三方「加速紫色爆闪解25」固件，与解速包尺寸一致。
+    public static func nzMixBoostAsset(for firmware: String) -> String? {
+        isNzMixProfile(firmware) ? nzMixBoostAsset : nil
+    }
+
+    public static func nzMixBoostSha256(for firmware: String) -> String? {
+        isNzMixProfile(firmware) ? nzMixBoostSha256 : nil
     }
 
     // MARK: - TFT assets
@@ -360,6 +430,7 @@ public enum FirmwareLibrary {
         case "4LDA", "4LDB": return mz3_30
         case "2PDE": return mzMix25
         case "2PDD": return mz110_25
+        case "2VDA": return mmax110Mk2
         case "1RDA", "1RDF": return mmax2_110P
         case "0KDK": return f2z110Max
         case "36DC": return fz330
@@ -379,14 +450,14 @@ public enum FirmwareLibrary {
             case f2z110TftSha256: return "F2z 110 TFT v342"
             case mz3TftStockSha256: return "MZ3 30 TFT v607 原厂"
             case mz3TftEggSha256: return "MZ3 30 TFT v607 彩蛋功能"
-            case mzMixPowerPanelSha256: return "MZMIX2024 TFT 电压·电流·功率 v17"
+            case mzMixTftMenuSha256: return "MZMIX2024 TFT 菜单固件 v19.4"
             default: return nil
             }
         }
         switch value {
         case disStockSha256: return "DIS 原厂 v601"
         case disSpeedSha256: return "DIS 速度解锁固件"
-        case lightingFirmwareSha256: return "MZMIX2024 灯效固件 v12"
+        case lightingFirmwareSha256: return "MZMIX2024 DIS v14 TFT R4"
         case mmax2StockSha256: return "Mmax2 110P v6.4.1 原厂"
         case mmax2SpeedSha256: return "Mmax2 110P v6.4.1 第三方解速"
         case mzMix25StockSha256: return "MZ MIX 25 v3.1.5 原厂"
@@ -403,9 +474,16 @@ public enum FirmwareLibrary {
         case mzMax2025CandidateSha256: return "MZMAX2025 候选 DIS（未测试）"
         case fz3StockSha256: return "Fz3 110 DIS v14.1.11 原厂"
         case fz3SpeedSha256: return "Fz3 110 DIS v14.1.11 解速"
-        case nzMixStockSha256: return "NZMIX DIS v3.18 原厂"
-        case nzMixDisplaySha256: return "NZMIX DIS v3.14 第三方显示固件"
-        case f90mSpeedSha256: return "F90M / 老款 FZMix DIS v2.5.11 第三方解速"
+        case nzMixStockSha256: return "NZMIX DIS V1.3.14 原厂"
+        case nzMixDisplaySha256: return "NZMIX DIS V1.3.14 第三方显示固件"
+        case nzMixBoostSha256: return "NZMIX DIS \(nzMixBoostLabel)（第三方用户上传）"
+        case f90mStockSha256: return "F90M DIS V2.5.11 原厂"
+        case f90mSpeedSha256: return "F90M / 老款 FZMix DIS V2.5.11 第三方解速"
+        case vzMixStockSha256: return "VZ MIX DIS v3.2.7 原厂（第三方用户上传）"
+        case vzMixSpeedSha256: return "VZ MIX DIS v3.2.7 解速（第三方用户上传）"
+        case mz1StockSha256: return "MZ1 30 DIS v2.0.4 原厂（第三方用户上传）"
+        case mz1SpeedSha256: return "MZ1 30 DIS v2.0.4 解速 + KW（第三方用户上传）"
+        case mmax110Mk2StockSha256: return "MMax110MK2 DIS 原厂"
         default: return nil
         }
     }

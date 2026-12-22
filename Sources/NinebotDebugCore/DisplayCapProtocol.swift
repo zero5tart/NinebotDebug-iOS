@@ -1,6 +1,6 @@
 import Foundation
 
-/// MZMIX2024 灯效固件 v12 的 25 km/h 数字显示上限开关（索引 0xF7）。
+/// MZMIX2024 DIS v14 TFT R4 的 25 km/h 数字显示上限开关（索引 0xF7）。
 /// 开启后取消 25 km/h 显示上限；车辆重启后恢复关闭。
 public enum DisplayCapProtocol {
     public static let index: UInt8 = 0xF7

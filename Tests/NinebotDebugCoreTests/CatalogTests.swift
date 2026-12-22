@@ -30,6 +30,7 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(FirmwareLibrary.profile(forSerial: "36DC00000000000"), FirmwareLibrary.fz330)
         XCTAssertEqual(FirmwareLibrary.profile(forSerial: "36DB00000000000"), FirmwareLibrary.fz3_110)
         XCTAssertEqual(FirmwareLibrary.profile(forSerial: "0MDA00000000000"), FirmwareLibrary.cz90)
+        XCTAssertEqual(FirmwareLibrary.profile(forSerial: "2VDA00000000000"), FirmwareLibrary.mmax110Mk2)
         XCTAssertNil(FirmwareLibrary.profile(forSerial: "ZZZZ00000000000"))
     }
 }
@@ -37,16 +38,16 @@ final class CatalogTests: XCTestCase {
 final class FirmwareLibraryTests: XCTestCase {
     func testAssetsPerProfile() {
         for profile in FirmwareLibrary.profiles {
-            if FirmwareLibrary.isF90mProfile(profile) {
-                XCTAssertNil(FirmwareLibrary.stockAsset(for: profile))
-                XCTAssertNil(FirmwareLibrary.stockSha256(for: profile))
-            } else {
-                XCTAssertNotNil(FirmwareLibrary.stockAsset(for: profile))
-                XCTAssertNotNil(FirmwareLibrary.stockSha256(for: profile))
-            }
-            XCTAssertNotNil(FirmwareLibrary.speedAsset(for: profile))
-            XCTAssertNotNil(FirmwareLibrary.speedSha256(for: profile))
+            XCTAssertNotNil(FirmwareLibrary.stockAsset(for: profile))
+            XCTAssertNotNil(FirmwareLibrary.stockSha256(for: profile))
             XCTAssertNotNil(FirmwareLibrary.disEncryptedSize(for: profile))
+            if FirmwareLibrary.hasSpeedFirmware(profile) {
+                XCTAssertNotNil(FirmwareLibrary.speedAsset(for: profile))
+                XCTAssertNotNil(FirmwareLibrary.speedSha256(for: profile))
+            } else {
+                XCTAssertNil(FirmwareLibrary.speedAsset(for: profile))
+                XCTAssertNil(FirmwareLibrary.speedSha256(for: profile))
+            }
         }
         XCTAssertNil(FirmwareLibrary.stockAsset(for: "未知"))
     }
@@ -65,12 +66,32 @@ final class FirmwareLibraryTests: XCTestCase {
     }
 
     func testNewFirmwareVariants() {
+        // 上游 v2.9.x：NZMIX 原厂回退到 V1.3.14，并新增紫色爆闪包。
+        XCTAssertEqual(FirmwareLibrary.stockAsset(for: FirmwareLibrary.nzMix), FirmwareLibrary.nzMixStockAsset)
         XCTAssertEqual(FirmwareLibrary.speedAsset(for: FirmwareLibrary.nzMix), FirmwareLibrary.nzMixDisplayAsset)
-        XCTAssertEqual(FirmwareLibrary.stockAsset(for: FirmwareLibrary.fz3_110), FirmwareLibrary.fz3StockAsset)
-        XCTAssertEqual(FirmwareLibrary.speedAsset(for: FirmwareLibrary.f90m), FirmwareLibrary.f90mSpeedAsset)
-        XCTAssertEqual(FirmwareLibrary.mzMixPowerPanelEncryptedSize, 1_796_400)
-        XCTAssertEqual(FirmwareLibrary.mzMixPowerPanelSha256,
-                       "5d0d1864988425474c3e712601915f7e7b07e0c43cdfce8267c58a31862a8310")
+        XCTAssertEqual(FirmwareLibrary.nzMixBoostAsset(for: FirmwareLibrary.nzMix), FirmwareLibrary.nzMixBoostAsset)
+        XCTAssertNil(FirmwareLibrary.nzMixBoostAsset(for: FirmwareLibrary.mzMixV1))
+        XCTAssertEqual(FirmwareLibrary.nzMixBoostAsset, "NZMIX_DIS_ThirdParty_PurpleStrobe.bin")
+        XCTAssertEqual(FirmwareLibrary.nzMixBoostSha256,
+                       "6066979f355701cf663248c2269c828cb62013d2e1369154fe588c48b19c8747")
+        // F90M 现在提供原厂包。
+        XCTAssertEqual(FirmwareLibrary.stockAsset(for: FirmwareLibrary.f90m), FirmwareLibrary.f90mStockAsset)
+        XCTAssertEqual(FirmwareLibrary.stockSha256(for: FirmwareLibrary.f90m),
+                       "f81b55eac73154d1d172dd04fd499adad5d2af99d95bb5639476117db5721e17")
+        // VZ MIX / MZ1 30 / MMax110MK2。
+        XCTAssertEqual(FirmwareLibrary.stockAsset(for: FirmwareLibrary.vzMix), FirmwareLibrary.vzMixStockAsset)
+        XCTAssertEqual(FirmwareLibrary.speedAsset(for: FirmwareLibrary.vzMix), FirmwareLibrary.vzMixSpeedAsset)
+        XCTAssertEqual(FirmwareLibrary.disEncryptedSize(for: FirmwareLibrary.vzMix), 99_888)
+        XCTAssertEqual(FirmwareLibrary.speedAsset(for: FirmwareLibrary.mz1_30), FirmwareLibrary.mz1SpeedAsset)
+        XCTAssertEqual(FirmwareLibrary.disEncryptedSize(for: FirmwareLibrary.mz1_30), 367_104)
+        XCTAssertEqual(FirmwareLibrary.stockAsset(for: FirmwareLibrary.mmax110Mk2),
+                       FirmwareLibrary.mmax110Mk2StockAsset)
+        XCTAssertFalse(FirmwareLibrary.hasSpeedFirmware(FirmwareLibrary.mmax110Mk2))
+        XCTAssertEqual(FirmwareLibrary.disEncryptedSize(for: FirmwareLibrary.mmax110Mk2), 434_656)
+        // TFT 菜单固件 v19.4。
+        XCTAssertEqual(FirmwareLibrary.mzMixTftMenuEncryptedSize, 1_812_784)
+        XCTAssertEqual(FirmwareLibrary.mzMixTftMenuSha256,
+                       "f18b363b4e31bec5e6acc3a830b90d7d8941900da47ac7914f30b1b695bedd76")
     }
 
     func testThirdPartyFlag() {
@@ -84,15 +105,19 @@ final class FirmwareLibraryTests: XCTestCase {
         XCTAssertTrue(FirmwareLibrary.isThirdPartySpeedProfile(FirmwareLibrary.mzMax2025))
         XCTAssertTrue(FirmwareLibrary.isThirdPartySpeedProfile(FirmwareLibrary.nzMix))
         XCTAssertTrue(FirmwareLibrary.isThirdPartySpeedProfile(FirmwareLibrary.f90m))
+        XCTAssertTrue(FirmwareLibrary.isThirdPartySpeedProfile(FirmwareLibrary.vzMix))
+        XCTAssertTrue(FirmwareLibrary.isThirdPartySpeedProfile(FirmwareLibrary.mz1_30))
     }
 
     func testLightingSettingsScope() {
         XCTAssertTrue(FirmwareLibrary.hasLightingSettings(FirmwareLibrary.mzMixV1))
         XCTAssertFalse(FirmwareLibrary.hasLightingSettings(FirmwareLibrary.fz330))
-        // 上游 v2.8.5 的 MZMIX2024 灯效固件 v12。
+        // 上游 v2.9.x 的 MZMIX2024 DIS v14 TFT R4。
         XCTAssertEqual(FirmwareLibrary.lightingFirmwareEncryptedSize, 392_968)
         XCTAssertEqual(FirmwareLibrary.lightingFirmwareSha256,
-                       "7478532c51c43a8bd57964f1f51de03bf58fbbbdc72ef06936a63b15ad061f46")
+                       "77c36de59ecd2dcea6e660bf70fddbd4611982922536879fa5ba96feeff4fd5c")
+        XCTAssertEqual(FirmwareLibrary.lightingFirmwareAsset,
+                       "DIS_v601_v4_Lighting_BLE_v14_Settings_TFT_R4_blueEncrypt.bin")
     }
 
     func testMz110ReusesMzMIX25Assets() {
@@ -125,12 +150,24 @@ final class FirmwareLibraryTests: XCTestCase {
             "F2z 110 TFT v342"
         )
         XCTAssertEqual(
-            FirmwareLibrary.recommendedFirmwareLabel(sha256: FirmwareLibrary.mzMixPowerPanelSha256, tft: true),
-            "MZMIX2024 TFT 电压·电流·功率 v17"
+            FirmwareLibrary.recommendedFirmwareLabel(sha256: FirmwareLibrary.mzMixTftMenuSha256, tft: true),
+            "MZMIX2024 TFT 菜单固件 v19.4"
         )
         XCTAssertEqual(
             FirmwareLibrary.recommendedFirmwareLabel(sha256: FirmwareLibrary.nzMixDisplaySha256, tft: false),
-            "NZMIX DIS v3.14 第三方显示固件"
+            "NZMIX DIS V1.3.14 第三方显示固件"
+        )
+        XCTAssertEqual(
+            FirmwareLibrary.recommendedFirmwareLabel(sha256: FirmwareLibrary.nzMixBoostSha256, tft: false),
+            "NZMIX DIS 加速紫色爆闪解25（第三方用户上传）"
+        )
+        XCTAssertEqual(
+            FirmwareLibrary.recommendedFirmwareLabel(sha256: FirmwareLibrary.mz1SpeedSha256, tft: false),
+            "MZ1 30 DIS v2.0.4 解速 + KW（第三方用户上传）"
+        )
+        XCTAssertEqual(
+            FirmwareLibrary.recommendedFirmwareLabel(sha256: FirmwareLibrary.mmax110Mk2StockSha256, tft: false),
+            "MMax110MK2 DIS 原厂"
         )
         XCTAssertNil(FirmwareLibrary.recommendedFirmwareLabel(sha256: "deadbeef", tft: false))
     }
