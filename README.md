@@ -5,6 +5,7 @@
 - 原始 Android 实现（Java）：**EVWD1337** — [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug)
 - 本仓库：在现有 iOS 移植版基础上修复实车连接闪退、加入一键出包，并完成 MZ3 30 实车验证
 - 同步上游：EVWD1337 **v2.9.1**（DIS v14 TFT R4 与 TFT 菜单固件 v19.4、VZ MIX / MZ1 30 / MMax110MK2、NZMIX V1.3.14）
+- 已整合 **TFT 仪表 Wi-Fi 刷写工具**：参考 **ampm801031-ux** 的 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)（Android `miosflasher`）逆向复刻，独立成第二个标签页
 
 只包含 Android 工具本身的功能，不再合并投屏 / BFG 校准等其他项目。
 
@@ -33,6 +34,45 @@
 | 灯条 RGB | `ColorWheelView` + 亮度条 | 系统取色器 + 预设色 |
 | 操作报告 | `reportView` | 「报告」全屏日志 + 分享 |
 | 启动免责声明 | `showStartupDisclaimer()` | 启动全屏页 |
+| （整合）TFT Wi-Fi 刷写 | `WifiTftOtaClient`（TCP 16868） | 独立「TFT 刷机」页：BEGIN/WRITE/CRC/RESET、断点续传、status=5 重传 |
+| （整合）车机 Wi-Fi 凭据 | `VehicleBleClient.readBoardRegister` | BLE 读 TFT 0x23 的 0xE3/0xEB/0xEF/0xF3，显示 SSID/密码/IP/端口 |
+| （整合）外置主题管理 | `ThemeUploadClient`（TCP/UDP 16869） | 目录 / 上传 / 切换 / 删除，MTH1 + NTM1，8 槽位 |
+| （整合）固件包校验 | `validateTftOtaPackage` | D2X5 全量校验：四分区白名单、`.md5`、BES 尾部魔数、A7 MMU/PSRAM/ROMFS |
+
+## TFT Wi-Fi 刷写（整合 miosflasher）
+
+来源：**ampm801031-ux/ninebot-tft-miui-firmware** 的 Android 刷写工具 `miosflasher`（Release APK，未混淆）。
+本仓库把它的三条链路逐个逆向后复刻进 iOS，并作为**独立标签页**（「TFT 刷机」）与原有「调试」页完全隔离，
+共用同一条 BLE 连接与 Encryption2 会话。
+
+### 为什么不是照搬
+
+Android 用 `WifiP2pManager`（Wi-Fi Direct）与仪表建链，iOS **没有**对应 API。本仓库采用方案 A：
+
+1. 先通过 BLE 读取仪表热点凭据（`0xE3` SSID / `0xEB` 密码 / `0xEF` IP / `0xF3` 端口）；
+2. 页面提示并一键跳转「设置 → 无线局域网」，由用户手动加入该热点；
+3. 回到 App 填入 IP（默认 `192.168.1.1`）点「测试连通」，随后走 TCP。
+
+不申请 `Hotspot Configuration` entitlement，因此未签名 IPA + 自签的分发方式保持不变。
+
+### 复刻的协议
+
+| 链路 | 端口 | 要点 |
+|---|---|---|
+| 固件刷写 | TCP 16868 | 帧 `5A A5 len 3E 23 cmd idx payload + checksum16`；BEGIN(7) 带包长 + MD5，WRITE(8) 128 B/包按 batchAck 批确认，CRC(9) 为 32 位反码和，RESET(10) 后仪表自动写 4 分区 |
+| 主题管理 | TCP/UDP 16869 | 24 B 包头 `MTH1`（op/slot/status/reqId/offset/length/crc32），HELLO/LIST/BEGIN/DATA/COMMIT/SELECT/DELETE，384 B 分块 + 偏移续传；TCP 优先、UDP 兜底 |
+| 主题容器 | — | `NTM1` 头 128 B（ABI 1 / 854×480 / 载荷与头部 CRC32 / slug 20 B / title 32 B），上限 384 KB |
+| 固件容器 | — | `D2X5` 头 128 B（fwVer 必须为 `0x0002050F` = 2.5.15）+ ZIP，仅允许 `nuttx_ota / nuttx_ap / nuttx_a7 / nuttx_a7_psram_xip` 四分区与各自 16 B `.md5` |
+
+所有校验都在本机完成，包不合法时不会向仪表发送任何字节；刷写入口保留两层确认。
+
+### 验证状态
+
+- 协议层新增 12 条单测（帧构造/拆帧、合法与篡改的 D2X5、NTM1、MTH1），`swift test` 54/54 通过；
+- iOS 编译通过（模拟器与 Release 同源配置），**尚未实机刷写**；
+- 待实机确认：热点能否被 iPhone 当普通 WPA2 加入、0xE3 等寄存器返回格式、BEGIN 的批确认与回退语义。
+
+固件与主题包不内置，请自行通过文档选择器导入（可先在 Finder / 文件 App 里共享到本 App）。
 
 ### v2.9.1 移植说明
 
@@ -55,18 +95,25 @@
 Sources/NinebotDebugCore/     协议层（Foundation，Linux 可测）
   NinebotTea.swift            TEA 固件容器
   NinebotEncryption2.swift    Encryption2（AES-128 + SHA-1）
-  AES128.swift / SHA1.swift / MD5.swift
+  AES128.swift / SHA1.swift / MD5.swift / CRC32.swift
   VehicleModelCatalog.swift   车型表
   FirmwareLibrary.swift       固件资源 / SHA-256 / 型号映射
   NinebotFrames.swift         帧构造、CRC、ACK 判定、通知拼帧
+  TftWifiProtocol.swift       TFT Wi-Fi OTA 帧与状态码（TCP 16868）
+  TftOtaPackage.swift         D2X5 容器全量校验 + 最小 ZIP 解析
+  ThemePackage.swift          NTM1 主题容器校验
+  MthProtocol.swift           MTH1 主题协议（16869）
 ios/NinebotDebug/             应用层（CoreBluetooth + SwiftUI）
-  VehicleBleClient.swift      Android VehicleBleClient 的 1:1 移植
+  VehicleBleClient.swift      Android VehicleBleClient 的 1:1 移植（含板级寄存器读取）
   VehicleScanner.swift        Android BluetoothLeScanner 部分
   PairingKeyStore.swift       配对密钥（钥匙串）
   VehicleHandshakeModel.swift 界面状态机
-  UI/                         新界面（SwiftUI）
+  WifiTftOtaClient.swift      TFT Wi-Fi 刷机（TCP 16868，断点 + 重传）
+  MthClient.swift             主题会话（16869，TCP 优先 / UDP 兜底）
+  TftFlasherModel.swift       「TFT 刷机」页状态机（与调试页隔离）
+  UI/                         新界面（SwiftUI，含独立 TftFlasherView）
   Resources/                  38 个内置 DIS/TFT/灯效固件（含 VZ MIX、MZ1 30、MMax110MK2、TFT v19.4、DIS v14）
-Tests/NinebotDebugCoreTests/  Java 生成的逐字节向量 + 目录/帧测试
+Tests/NinebotDebugCoreTests/  Java 生成的逐字节向量 + 目录/帧测试 + TFT Wi-Fi 协议测试
 docs/PORTING.md               逐文件对照与平台差异
 ```
 
@@ -167,9 +214,9 @@ Token 权限：
 
 | 项 | 结果 |
 |---|---|
-| `swift test` | **42/42 通过**（Java 向量 + 目录 + 帧 + ACK + 灯效 v4 + 0xF7 + MZ3 开关 + 读回探测 + MD5/SHA-1） |
+| `swift test` | **54/54 通过**（Java 向量 + 目录 + 帧 + ACK + 灯效 v4 + 0xF7 + MZ3 开关 + 读回探测 + MD5/SHA-1 + TFT Wi-Fi 协议 12 条） |
 | iOS 编译 | Xcode 27.2 / iOS SDK 27.2 · **BUILD SUCCEEDED** |
-| 固件资源 | 38 个 .bin 已进 bundle |
+| 固件资源 | 38 个 .bin 已进 bundle（TFT Wi-Fi 固件与主题包不内置，需本地导入） |
 | IPA SHA-256 | 本地构建示例 `83e4cbaf168352dc5558302d0a283eb3da3de65c040abc05453b5ed1ab94e186`（CI 产物 SHA 见 Release 附件） |
 
 ## 实车验证
@@ -191,5 +238,6 @@ Token 权限：
 
 - **EVWD1337**：原始 Android（Java）实现与协议/固件资料 — [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug)
 - **bit-tiger-RX**：新增 MZ110 2025（2PDD）方案并完成 MZ110 实车验证，贡献实验性 DIS 固件读回探测（PR #1）— [bit-tiger-RX](https://github.com/bit-tiger-RX)
+- **ampm801031-ux**：TFT 2.5.15 固件/主题与 Android 刷写工具 `miosflasher`，本仓库的 TFT Wi-Fi 刷写与主题管理按其协议复刻 — [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)
 
 本仓库在现有 iOS 移植版上修复了实车连接闪退问题，补充了一键出包流程，并完成 MZ3 30 实车验证。

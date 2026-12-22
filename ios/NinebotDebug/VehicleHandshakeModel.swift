@@ -338,6 +338,26 @@ final class VehicleHandshakeModel: ObservableObject {
 
     // MARK: - Firmware import
 
+    /// TFT 板（0x23）寄存器读取，供独立「TFT 刷机」页读取 Wi-Fi Direct 凭据。
+    func readTftRegister(
+        _ register: UInt8,
+        length: Int,
+        timeout: TimeInterval,
+        completion: @escaping (Result<[UInt8], Error>) -> Void
+    ) {
+        guard isAuthenticated else {
+            completion(.failure(VehicleBleClient.Failure.message("请先在「调试」页完成蓝牙连接与认证")))
+            return
+        }
+        client.readBoardRegister(
+            board: NinebotFrames.boardTFT,
+            register: register,
+            length: length,
+            timeout: timeout,
+            completion: completion
+        )
+    }
+
     func importFirmware(from url: URL, tft: Bool) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }

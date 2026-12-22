@@ -28,6 +28,8 @@
 	<string>蓝牙用于连接九号车辆：Encryption2 认证、DIS/TFT 固件读写与灯条颜色设置。</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>蓝牙用于连接九号车辆进行认证与仪表固件维护。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于通过 Wi-Fi 连接仪表（TCP 16868 刷机 / 16869 主题管理），仅在本机局域网内与车机通信。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

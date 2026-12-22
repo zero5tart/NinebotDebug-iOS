@@ -629,6 +629,49 @@ public final class VehicleBleClient: NSObject {
         }
     }
 
+    // MARK: - Generic board register read (TFT Wi-Fi info: board 0x23)
+
+    /// `5A A5 <len> 3E <board> 01 <reg> <len>` → response `cmd 0x04` echoing
+    /// the register, payload after byte 7. Used for the TFT Wi-Fi credentials
+    /// (0xE3 SSID / 0xEB password / 0xEF IP / 0xF3 port).
+    public func readBoardRegister(
+        board: UInt8,
+        register: UInt8,
+        length: Int,
+        timeout: TimeInterval,
+        completion: @escaping (Result<[UInt8], Error>) -> Void
+    ) {
+        stateQueue.async {
+            guard self.authenticated else {
+                completion(.failure(Failure.message("车辆尚未完成 Encryption2 认证")))
+                return
+            }
+            guard !self.otaInProgress, self.pending == nil else {
+                completion(.failure(Failure.message("已有固件或诊断操作正在执行")))
+                return
+            }
+            self.performRequest(
+                plain: NinebotFrames.boardPlainFrame(
+                    board: board,
+                    command: NinebotFrames.cmdRead,
+                    index: register,
+                    data: [UInt8(length & 0xFF)]
+                ),
+                initial: false,
+                predicate: { frame in
+                    frame.count >= 7
+                        && frame[3] == board
+                        && frame[4] == NinebotFrames.protocol2BTID
+                        && frame[5] == NinebotFrames.cmdReadResponse
+                        && frame[6] == register
+                },
+                timeout: timeout
+            ) { result in
+                completion(result.map { NinebotFrames.iapPayload($0) })
+            }
+        }
+    }
+
     // MARK: - MZ3 30 speed display toggle (DIS 0xFE)
 
     public func readMz3SpeedToggle(
