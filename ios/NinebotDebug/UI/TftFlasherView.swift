@@ -13,6 +13,7 @@ struct TftFlasherView: View {
     @State private var showFlashFirst = false
     @State private var showFlashSecond = false
     @State private var pendingDeleteSlot: Int?
+    @State private var showBrowser = false
 
     var body: some View {
         NavigationStack {
@@ -36,6 +37,7 @@ struct TftFlasherView: View {
                 }
             }
             .sheet(isPresented: $showLog) { TftLogSheet() }
+            .sheet(isPresented: $showBrowser) { TftFileBrowserSheet() }
             .sheet(isPresented: $importFirmware) {
                 FirmwareImporter(tft: true) { url in flasher.importFirmware(from: url) }
             }
@@ -287,7 +289,7 @@ struct TftFlasherView: View {
     // MARK: - 主题
 
     private var themeCard: some View {
-        Card(title: "外置主题", subtitle: "TCP/UDP 16869 · NTM1 容器 · 最多 8 槽位") {
+        Card(title: "外置主题", subtitle: "TCP/UDP 16869 · NTM1 容器 · 8 槽位 · 单包上限 1 MB") {
             HStack(spacing: 10) {
                 Button {
                     flasher.refreshCatalog()
@@ -304,6 +306,8 @@ struct TftFlasherView: View {
                 .buttonStyle(.bordered)
                 if flasher.catalogBusy || flasher.themeBusy { ProgressView() }
             }
+
+            capacitySection
 
             if let theme = flasher.theme {
                 VStack(alignment: .leading, spacing: 4) {
@@ -330,7 +334,7 @@ struct TftFlasherView: View {
             }
 
             if let catalog = flasher.catalog {
-                Text("当前启用槽位 #\(catalog.activeSlot)")
+                Text("当前启用：\(flasher.activeStateLabel)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 ForEach(catalog.slots.filter { $0.used }, id: \.slot) { slot in
@@ -338,9 +342,19 @@ struct TftFlasherView: View {
                         Image(systemName: slot.slot == catalog.activeSlot ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(slot.slot == catalog.activeSlot ? Theme.success : Color(uiColor: .tertiaryLabel))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("#\(slot.slot) \(slot.title)")
-                                .font(.system(size: 13, weight: .medium))
-                            Text("\(slot.slug) · \(ByteCountFormatter.string(fromByteCount: Int64(slot.size), countStyle: .file))")
+                            HStack(spacing: 6) {
+                                Text("#\(slot.slot) \(slot.title)")
+                                    .font(.system(size: 13, weight: .medium))
+                                if slot.isPendingPromotion {
+                                    Text("试跑未转正")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Theme.warning.opacity(0.18)))
+                                        .foregroundStyle(Theme.warning)
+                                }
+                            }
+                            Text(flasher.slotStatusText(slot, activeSlot: catalog.activeSlot))
                                 .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
                         }
@@ -357,10 +371,77 @@ struct TftFlasherView: View {
                             Image(systemName: "trash")
                         }
                         .buttonStyle(.borderless)
-                        .disabled(flasher.themeBusy || flasher.isFlashing)
+                        .disabled(flasher.themeBusy || flasher.isFlashing || slot.slot == catalog.activeSlot)
                     }
                     .padding(.vertical, 2)
                 }
+            }
+        }
+    }
+
+    /// `/data` usage bar: theme bytes in accent, orphan leftovers in warning.
+    @ViewBuilder
+    private var capacitySection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let stat = flasher.fsStat {
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color(uiColor: .tertiarySystemFill))
+                        Capsule()
+                            .fill(Theme.accent.opacity(0.85))
+                            .frame(width: geometry.size.width * stat.usedFraction)
+                        Capsule()
+                            .fill(Theme.warning)
+                            .frame(width: geometry.size.width * stat.orphanFraction)
+                            .offset(x: geometry.size.width * max(0, stat.miosFraction))
+                    }
+                }
+                .frame(height: 8)
+                if let summary = flasher.fsSummary {
+                    Text(summary)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Text("剩余 \(ByteCountFormatter.string(fromByteCount: Int64(stat.freeBytes), countStyle: .file)) · 块大小 \(stat.blockSize) B")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+            } else {
+                Text(flasher.catalogBusy ? "正在读取 /data 容量…" : "尚未读取 /data 容量（旧固件可能不支持）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 10) {
+                Button {
+                    flasher.refreshFsStat()
+                } label: {
+                    Label("刷新容量", systemImage: "internaldrive")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(flasher.fsBusy || flasher.isFlashing)
+                Button {
+                    flasher.cleanOrphans()
+                } label: {
+                    Label("一键清理残留", systemImage: "trash.slash")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(flasher.fsBusy || flasher.isFlashing)
+                Button {
+                    showBrowser = true
+                    flasher.openDir("/data")
+                } label: {
+                    Label("/data 文件管理", systemImage: "folder")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(flasher.isFlashing)
+                if flasher.fsBusy { ProgressView() }
+            }
+            if let text = flasher.cleanupText {
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(Theme.success)
             }
         }
     }
@@ -382,6 +463,133 @@ struct TftFlasherView: View {
                 Button("查看全部") { showLog = true }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+            }
+        }
+    }
+}
+
+/// 车机 `/data` 文件浏览：只读浏览全部目录，仅 `/data/mios` 下的文件可删。
+struct TftFileBrowserSheet: View {
+    @EnvironmentObject private var flasher: TftFlasherModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var pendingDelete: MthProtocol.FsEntry?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 8) {
+                        Text("当前路径")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(flasher.browserPath)
+                            .font(.system(size: 11, design: .monospaced))
+                            .multilineTextAlignment(.trailing)
+                    }
+                    if flasher.browserPath != "/data" {
+                        Button {
+                            flasher.openParentDir()
+                        } label: {
+                            Label("返回上级", systemImage: "arrow.up.left")
+                        }
+                    }
+                    Button {
+                        flasher.openDir("/data/mios")
+                    } label: {
+                        Label("/data/mios 主题目录", systemImage: "paintpalette")
+                    }
+                }
+
+                Section("条目") {
+                    if flasher.browserBusy {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("正在读取…").font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else if flasher.browserEntries.isEmpty {
+                        Text("空目录").font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(flasher.browserEntries) { entry in
+                        row(entry)
+                    }
+                }
+
+                if let text = flasher.browserText {
+                    Section {
+                        Text(text)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section {
+                    Text("iOS 版只允许删除 /data/mios 下的文件；系统目录与 /data/mios 根目录保持只读，避免误删导致仪表异常。")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .navigationTitle("车机 /data")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        flasher.openDir(flasher.browserPath)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(flasher.browserBusy)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .confirmationDialog("删除文件", isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ), titleVisibility: .visible) {
+                if let entry = pendingDelete {
+                    Button("删除 \(entry.name)", role: .destructive) {
+                        flasher.deleteEntry(entry)
+                        pendingDelete = nil
+                    }
+                }
+                Button("取消", role: .cancel) { pendingDelete = nil }
+            } message: {
+                Text("仅 /data/mios 下的文件可删除，正在使用的主题槽位会被车机拒绝。")
+            }
+        }
+    }
+
+    private func row(_ entry: MthProtocol.FsEntry) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: entry.isDir ? "folder" : "doc")
+                .foregroundStyle(entry.isDir ? Theme.accent : .secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name)
+                    .font(.system(size: 14, weight: .medium))
+                Text("\(entry.tagText) · \(ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file))")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if entry.isDir {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if entry.isDir { flasher.openDir(entry.path) }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if entry.isDeletable {
+                Button(role: .destructive) {
+                    pendingDelete = entry
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
             }
         }
     }

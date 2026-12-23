@@ -153,7 +153,245 @@ final class TftWifiProtocolTests: XCTestCase {
         }
     }
 
+    // MARK: - MTH1 v1.6.5 additions
+
+    func testHelloTreatsZeroMaxBytesAsUnlimited() throws {
+        let response = Self.mthResponse(op: MthProtocol.opHello, reqId: 9, offset: 0, length: 1)
+        let limits = try MthProtocol.parseHello(response)
+        XCTAssertEqual(limits.maxThemeBytes, 0)
+        XCTAssertEqual(limits.abi, 1)
+    }
+
+    func testHelloRejectsForeignAbi() {
+        let response = Self.mthResponse(op: MthProtocol.opHello, reqId: 9, offset: 1_048_576, length: 2)
+        XCTAssertThrowsError(try MthProtocol.parseHello(response))
+    }
+
+    func testCatalogCarriesVerifiedFlagAndSequence() throws {
+        var body = [UInt8](repeating: 0, count: 512)
+        body[0] = 1 // used
+        body[3] = 1 // verified
+        let size = Self.le32(1024)
+        for index in 0..<4 { body[4 + index] = size[index] }
+        let crc = Self.le32(0xDEAD_BEEF)
+        for index in 0..<4 { body[8 + index] = crc[index] }
+        for (index, byte) in Array("eva".utf8).enumerated() { body[12 + index] = byte }
+        for (index, byte) in Array("EVA".utf8).enumerated() { body[32 + index] = byte }
+
+        // 第二个槽位：写过但没转正
+        body[64] = 1
+        let pendingSize = Self.le32(512)
+        for index in 0..<4 { body[68 + index] = pendingSize[index] }
+
+        let response = Self.mthResponse(
+            op: MthProtocol.opList,
+            slot: 0,
+            reqId: 3,
+            offset: 2,
+            length: 512,
+            crc32: 77,
+            payload: body
+        )
+        let catalog = try MthProtocol.parseCatalog(response)
+        XCTAssertEqual(catalog.activeSlot, 0)
+        XCTAssertEqual(catalog.activeState, 2)
+        XCTAssertEqual(catalog.sequence, 77)
+        XCTAssertTrue(catalog.slots[0].used)
+        XCTAssertTrue(catalog.slots[0].verified)
+        XCTAssertEqual(catalog.slots[0].size, 1024)
+        XCTAssertEqual(catalog.slots[0].crc32, 0xDEAD_BEEF)
+        XCTAssertEqual(catalog.slots[0].slug, "eva")
+        XCTAssertEqual(catalog.slots[0].title, "EVA")
+        XCTAssertFalse(catalog.slots[0].isPendingPromotion)
+        XCTAssertTrue(catalog.slots[1].isPendingPromotion)
+    }
+
+    func testCatalogUdpPagesMerge() throws {
+        let page0 = Self.mthResponse(
+            op: MthProtocol.opList,
+            slot: 1,
+            reqId: 8,
+            offset: 2,
+            length: 256,
+            crc32: 42,
+            payload: [UInt8](repeating: 0xAA, count: 256)
+        )
+        let page1 = Self.mthResponse(
+            op: MthProtocol.opList,
+            slot: 1,
+            reqId: 9,
+            offset: 2,
+            length: 256,
+            crc32: 42,
+            payload: [UInt8](repeating: 0xBB, count: 256)
+        )
+        let merged = try MthProtocol.mergeCatalogPages(page0, page1)
+        XCTAssertEqual(merged.length, 512)
+        XCTAssertEqual(merged.payload.count, 512)
+        XCTAssertEqual(merged.payload[0], 0xAA)
+        XCTAssertEqual(merged.payload[256], 0xBB)
+        let catalog = try MthProtocol.parseCatalog(merged)
+        XCTAssertEqual(catalog.activeSlot, 1)
+        XCTAssertEqual(catalog.sequence, 42)
+
+        let stale = Self.mthResponse(
+            op: MthProtocol.opList,
+            slot: 1,
+            reqId: 10,
+            offset: 3,
+            length: 256,
+            crc32: 42,
+            payload: [UInt8](repeating: 0xBB, count: 256)
+        )
+        XCTAssertThrowsError(try MthProtocol.mergeCatalogPages(page0, stale))
+    }
+
+    func testFsStatParsing() throws {
+        var payload = [UInt8](repeating: 0, count: 48)
+        func put(_ value: UInt32, _ offset: Int) {
+            let bytes = Self.le32(value)
+            for index in 0..<4 { payload[offset + index] = bytes[index] }
+        }
+        put(8_388_608, 0)
+        put(5_000_000, 4)
+        put(3_388_608, 8)
+        put(2_000_000, 12)
+        put(300_000, 16)
+        payload[20] = 0x00
+        payload[21] = 0x10 // 4096
+        payload[22] = 12
+        payload[23] = 3
+
+        let response = Self.mthResponse(
+            op: MthProtocol.opFsStat,
+            slot: 4,
+            reqId: 5,
+            offset: 4096,
+            length: 48,
+            payload: payload
+        )
+        let stat = try MthProtocol.parseFsStat(response)
+        XCTAssertEqual(stat.totalBytes, 8_388_608)
+        XCTAssertEqual(stat.freeBytes, 5_000_000)
+        XCTAssertEqual(stat.usedBytes, 3_388_608)
+        XCTAssertEqual(stat.miosBytes, 2_000_000)
+        XCTAssertEqual(stat.orphanBytes, 300_000)
+        XCTAssertEqual(stat.blockSize, 4096)
+        XCTAssertEqual(stat.miosFiles, 12)
+        XCTAssertEqual(stat.orphanFiles, 3)
+        XCTAssertEqual(stat.reclaimedBytes, 4096)
+        XCTAssertEqual(stat.reclaimedFiles, 4)
+        XCTAssertEqual(stat.usedFraction, Double(3_388_608) / Double(8_388_608), accuracy: 0.0001)
+    }
+
+    func testFsListPageParsing() throws {
+        var payload = [UInt8](repeating: 0, count: 144)
+        payload[4] = 1 // isDir
+        payload[5] = MthProtocol.fsTagProtected
+        for (index, byte) in Array("themes".utf8).enumerated() { payload[8 + index] = byte }
+
+        let base = 72
+        let size = Self.le32(2048)
+        for index in 0..<4 { payload[base + index] = size[index] }
+        payload[base + 5] = MthProtocol.fsTagOrphan
+        for (index, byte) in Array("a.ntm".utf8).enumerated() { payload[base + 8 + index] = byte }
+
+        let response = Self.mthResponse(
+            op: MthProtocol.opFsList,
+            slot: 1,
+            reqId: 7,
+            offset: 2,
+            length: 144,
+            payload: payload
+        )
+        let page = try MthProtocol.parseFsPage(response, dirPath: "/data/mios")
+        XCTAssertTrue(page.hasMore)
+        XCTAssertEqual(page.entries.count, 2)
+        XCTAssertEqual(page.entries[0].name, "themes")
+        XCTAssertEqual(page.entries[0].path, "/data/mios/themes")
+        XCTAssertTrue(page.entries[0].isDir)
+        XCTAssertEqual(page.entries[0].tagText, "MiOS 保护")
+        XCTAssertFalse(page.entries[0].isDeletable)
+        XCTAssertEqual(page.entries[1].path, "/data/mios/a.ntm")
+        XCTAssertEqual(page.entries[1].size, 2048)
+        XCTAssertEqual(page.entries[1].tagText, "可清理残留")
+        XCTAssertTrue(page.entries[1].isDeletable)
+    }
+
+    func testFsListRejectsInconsistentPage() {
+        let response = Self.mthResponse(
+            op: MthProtocol.opFsList,
+            slot: 0,
+            reqId: 7,
+            offset: 4,
+            length: 72,
+            payload: [UInt8](repeating: 0, count: 72)
+        )
+        XCTAssertThrowsError(try MthProtocol.parseFsPage(response, dirPath: "/data"))
+    }
+
+    func testNormalizeDataPathGuardsEscapes() throws {
+        XCTAssertEqual(try MthProtocol.normalizeDataPath("/data/mios/", allowRoot: false), "/data/mios")
+        XCTAssertThrowsError(try MthProtocol.normalizeDataPath("/data", allowRoot: false))
+        XCTAssertThrowsError(try MthProtocol.normalizeDataPath("/data/../etc", allowRoot: false))
+        XCTAssertThrowsError(try MthProtocol.normalizeDataPath("/data//mios", allowRoot: false))
+        XCTAssertEqual(try MthProtocol.normalizeDataPath("/data", allowRoot: true), "/data")
+    }
+
+    func testEnospcStatusCarriesRemainingBytes() {
+        var response: [UInt8] = Array("MTH1".utf8)
+        response += [1, MthProtocol.opData | 0x80, 2, 8]
+        response += Self.le32(11)
+        response += Self.le32(20_480)
+        response += [UInt8](repeating: 0, count: 8)
+        XCTAssertThrowsError(try MthProtocol.parse(response, expecting: MthProtocol.opData, reqId: 11)) { error in
+            XCTAssertTrue("\(error.localizedDescription)".contains("剩余"))
+            XCTAssertEqual((error as? MthProtocol.MthStatusError)?.status, 8)
+        }
+    }
+
+    func testNoMemoryStatusIsFatalPolicyError() {
+        let status = MthProtocol.MthStatusError(status: 9, slot: 0, offset: 0)
+        XCTAssertTrue(status.isFatalUploadPolicy)
+        XCTAssertFalse(status.isBadRequest)
+        XCTAssertTrue("\(status.localizedDescription)".contains("运行内存"))
+        XCTAssertTrue(MthProtocol.MthStatusError(status: 1, slot: 0, offset: 0).isBadRequest)
+        XCTAssertFalse(MthProtocol.MthStatusError(status: 5, slot: 0, offset: 0).isFatalUploadPolicy)
+    }
+
+    func testThemeCeilingRaisedToOneMegabyte() throws {
+        let medium = Self.makeTheme(payload: [UInt8](repeating: 0x11, count: 393_216))
+        XCTAssertNoThrow(try ThemePackage.validate(medium), "v1.6.5 起 384 KB 以上仍合法")
+
+        let oversized = Self.makeTheme(payload: [UInt8](repeating: 0x22, count: ThemePackage.maxBytes))
+        XCTAssertThrowsError(try ThemePackage.validate(oversized)) { error in
+            XCTAssertTrue("\(error.localizedDescription)".contains("1 MB"))
+        }
+    }
+
     // MARK: - Helpers
+
+    private static func mthResponse(
+        op: UInt8,
+        slot: UInt8 = 0,
+        status: UInt8 = 0,
+        reqId: UInt32,
+        offset: Int32 = 0,
+        length: Int32 = 0,
+        crc32: UInt32 = 0,
+        payload: [UInt8] = []
+    ) -> MthProtocol.Response {
+        MthProtocol.Response(
+            op: op | 0x80,
+            slot: slot,
+            status: status,
+            reqId: reqId,
+            offset: offset,
+            length: length,
+            crc32: crc32,
+            payload: payload
+        )
+    }
 
     private static func le16(_ value: UInt16) -> [UInt8] {
         [UInt8(value & 0xFF), UInt8((value >> 8) & 0xFF)]

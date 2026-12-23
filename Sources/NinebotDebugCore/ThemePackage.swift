@@ -32,7 +32,8 @@ public struct ThemePackage {
         return out
     }
 
-    public static let maxBytes = 393_216
+    /// v1.6.5 migrates the cluster to a 1 MB ceiling (previously 384 KB).
+    public static let maxBytes = MthProtocol.maxThemeBytes
     public static let headerSize = 128
     public static let magic: UInt32 = 0x314D_544E // "NTM1" little endian
     public static let abiVersion = 1
@@ -44,7 +45,7 @@ public struct ThemePackage {
             throw ThemePackageError.invalid("文件过小，不是有效 .ntm 主题包")
         }
         guard data.count <= maxBytes else {
-            throw ThemePackageError.invalid("主题包超过 384 KB 上限")
+            throw ThemePackageError.invalid("主题包超过 1 MB 上限")
         }
         let magicValue = readU32LE(data, 0)
         let headerSize = Int(readU16LE(data, 4))

@@ -45,6 +45,14 @@ final class TftFlasherModel: ObservableObject {
     @Published private(set) var flash: FlashState?
     @Published private(set) var catalog: MthProtocol.Catalog?
     @Published private(set) var catalogBusy = false
+    @Published private(set) var fsStat: MthProtocol.FsStat?
+    @Published private(set) var fsBusy = false
+    @Published private(set) var maxThemeBytes = ThemePackage.maxBytes
+    @Published private(set) var cleanupText: String?
+    @Published private(set) var browserPath = "/data"
+    @Published private(set) var browserEntries: [MthProtocol.FsEntry] = []
+    @Published private(set) var browserBusy = false
+    @Published private(set) var browserText: String?
     @Published private(set) var theme: ThemeSelection?
     @Published private(set) var themeProgress: String?
     @Published private(set) var themeBusy = false
@@ -77,6 +85,20 @@ final class TftFlasherModel: ObservableObject {
     }
     var connectionLabel: String {
         isAuthenticated ? "蓝牙已认证 · 可读取 Wi-Fi 凭据" : "请先在「调试」页连接并认证车辆"
+    }
+    var activeStateLabel: String {
+        guard let catalog else { return "未读取" }
+        let state = MthProtocol.activeStateText(catalog.activeState)
+        return catalog.activeSlot == MthProtocol.builtinSlot ? "内置主题" : "槽位 #\(catalog.activeSlot) · \(state)"
+    }
+    /// One-line capacity summary for the `/data` progress bar.
+    var fsSummary: String? {
+        guard let fsStat else { return nil }
+        let total = ByteCountFormatter.string(fromByteCount: Int64(fsStat.totalBytes), countStyle: .file)
+        let used = ByteCountFormatter.string(fromByteCount: Int64(fsStat.usedBytes), countStyle: .file)
+        let mios = ByteCountFormatter.string(fromByteCount: Int64(fsStat.miosBytes), countStyle: .file)
+        let orphan = ByteCountFormatter.string(fromByteCount: Int64(fsStat.orphanBytes), countStyle: .file)
+        return "已用 \(used) / \(total) · 主题 \(mios)（\(fsStat.miosFiles) 项）· 残留 \(orphan)（\(fsStat.orphanFiles) 项）"
     }
 
     func log(_ text: String) {
@@ -298,18 +320,130 @@ final class TftFlasherModel: ObservableObject {
             return
         }
         catalogBusy = true
-        log("刷新主题目录（16869）…")
-        mthClient.queryCatalog(host: targetHost) { [weak self] result in
+        log("刷新主题目录与 /data 容量（16869）…")
+        mthClient.queryCatalog(host: targetHost, includeFsStat: true) { [weak self] result in
             guard let self else { return }
             self.catalogBusy = false
             switch result {
-            case .success(let catalog):
-                self.catalog = catalog
-                let used = catalog.slots.filter { $0.used }.count
-                self.log("主题目录：\(used)/\(catalog.slots.count) 个槽位已用，当前启用 #\(catalog.activeSlot)")
+            case .success(let snapshot):
+                self.catalog = snapshot.catalog
+                self.fsStat = snapshot.fsStat
+                self.maxThemeBytes = snapshot.maxThemeBytes > 0
+                    ? snapshot.maxThemeBytes
+                    : ThemePackage.maxBytes
+                let used = snapshot.catalog.slots.filter { $0.used }.count
+                self.log("主题目录（\(snapshot.transport)）：\(used)/\(snapshot.catalog.slots.count) 槽位已用，"
+                    + "当前 \(self.activeStateLabel)；上限 \(ByteCountFormatter.string(fromByteCount: Int64(self.maxThemeBytes), countStyle: .file))")
+                if let summary = self.fsSummary {
+                    self.log("/data \(summary)")
+                } else {
+                    self.log("车机未返回 /data 容量（固件可能不支持 FS_STAT）")
+                }
             case .failure(let error):
                 self.log("[ERR] 主题目录读取失败：\(error.localizedDescription)")
                 self.alert("主题目录读取失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// `clean = true` asks the cluster to drop orphaned `/data/mios` leftovers
+    /// (interrupted uploads) and reports how much came back.
+    func refreshFsStat(clean: Bool = false) {
+        guard !fsBusy, !isFlashing else { return }
+        let targetHost = host.trimmingCharacters(in: .whitespaces)
+        guard !targetHost.isEmpty else {
+            alert("请填写车机 Wi-Fi IP")
+            return
+        }
+        fsBusy = true
+        cleanupText = nil
+        log(clean ? "请求清理 /data 残留…" : "读取 /data 容量…")
+        mthClient.fsStat(host: targetHost, clean: clean) { [weak self] result in
+            guard let self else { return }
+            self.fsBusy = false
+            switch result {
+            case .success(let stat):
+                guard let stat else {
+                    self.log("车机固件不返回 /data 容量（FS_STAT 未实现）")
+                    return
+                }
+                self.fsStat = stat
+                if clean {
+                    let freed = ByteCountFormatter.string(fromByteCount: Int64(stat.reclaimedBytes), countStyle: .file)
+                    self.cleanupText = "已回收 \(freed) · \(stat.reclaimedFiles) 个残留文件"
+                    self.log("残留清理完成：回收 \(freed)，\(stat.reclaimedFiles) 个文件")
+                }
+                if let summary = self.fsSummary {
+                    self.log("/data \(summary)")
+                }
+            case .failure(let error):
+                self.log("[ERR] /data 容量读取失败：\(error.localizedDescription)")
+                self.alert(error.localizedDescription)
+            }
+        }
+    }
+
+    func cleanOrphans() {
+        refreshFsStat(clean: true)
+    }
+
+    // MARK: - /data 文件管理
+
+    func openDir(_ path: String) {
+        guard !browserBusy, !isFlashing else { return }
+        let targetHost = host.trimmingCharacters(in: .whitespaces)
+        guard !targetHost.isEmpty else {
+            alert("请填写车机 Wi-Fi IP")
+            return
+        }
+        browserBusy = true
+        browserText = nil
+        mthClient.listDir(host: targetHost, path: path) { [weak self] result in
+            guard let self else { return }
+            self.browserBusy = false
+            switch result {
+            case .success(let entries):
+                self.browserPath = path
+                self.browserEntries = entries
+                self.log("列出 \(path)：\(entries.count) 项")
+            case .failure(let error):
+                self.browserText = error.localizedDescription
+                self.log("[ERR] 列出 \(path) 失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func openParentDir() {
+        guard browserPath != "/data" else { return }
+        let parent = (browserPath as NSString).deletingLastPathComponent
+        openDir(parent.isEmpty ? "/data" : parent)
+    }
+
+    func deleteEntry(_ entry: MthProtocol.FsEntry) {
+        guard !browserBusy, !isFlashing else { return }
+        guard entry.isDeletable else {
+            alert("iOS 版只允许删除 /data/mios 下的文件，其他路径保持只读")
+            return
+        }
+        let targetHost = host.trimmingCharacters(in: .whitespaces)
+        guard !targetHost.isEmpty else { return }
+        browserBusy = true
+        browserText = nil
+        log("删除 \(entry.path)…")
+        mthClient.deleteEntry(host: targetHost, path: entry.path, allowSystemDanger: false) { [weak self] result in
+            guard let self else { return }
+            self.browserBusy = false
+            switch result {
+            case .success(let freed):
+                let size = ByteCountFormatter.string(fromByteCount: Int64(freed), countStyle: .file)
+                self.browserText = "已删除 \(entry.name)，释放 \(size)"
+                self.log("已删除 \(entry.path)，释放 \(size)")
+                self.openDir(self.browserPath)
+                self.refreshFsStat()
+            case .failure(let error):
+                self.browserText = error.localizedDescription
+                self.log("[ERR] 删除 \(entry.path) 失败：\(error.localizedDescription)")
+                self.alert("删除失败：\(error.localizedDescription)")
             }
         }
     }
@@ -322,10 +456,26 @@ final class TftFlasherModel: ObservableObject {
             let package = try ThemePackage.validate(bytes)
             theme = ThemeSelection(name: url.lastPathComponent, package: package)
             log("主题包校验通过：\(package.slug)「\(package.title)」\(package.totalBytes) B")
+            if let warning = themeWarning(for: package) {
+                alert(warning)
+            }
         } catch {
             log("[ERR] 主题包校验失败：\(error.localizedDescription)")
             alert("主题包校验未通过：\(error.localizedDescription)")
         }
+    }
+
+    /// Local pre-flight: the cluster enforces the same limits with status 8.
+    private func themeWarning(for package: ThemePackage) -> String? {
+        if package.totalBytes > maxThemeBytes {
+            let limit = ByteCountFormatter.string(fromByteCount: Int64(maxThemeBytes), countStyle: .file)
+            return "主题包超过车机上限 \(limit)，请先升级车机固件或换更小的主题"
+        }
+        if let fsStat, package.totalBytes + 65_536 > fsStat.freeBytes {
+            let free = ByteCountFormatter.string(fromByteCount: Int64(fsStat.freeBytes), countStyle: .file)
+            return "车机 /data 剩余 \(free)，空间可能不足，建议先清理残留"
+        }
+        return nil
     }
 
     func uploadTheme(activate: Bool) {
@@ -370,14 +520,25 @@ final class TftFlasherModel: ObservableObject {
         guard !themeBusy, !isFlashing else { return }
         let targetHost = host.trimmingCharacters(in: .whitespaces)
         guard !targetHost.isEmpty else { return }
+        let entry = catalog?.slots.first { $0.slot == slot }
+        if let entry, !entry.used {
+            alert("槽位 #\(slot) 为空，无法切换")
+            return
+        }
         themeBusy = true
         log("切换主题到槽位 #\(slot)")
-        mthClient.selectTheme(host: targetHost, slot: slot) { [weak self] result in
+        mthClient.selectTheme(
+            host: targetHost,
+            slot: slot,
+            expectedSeq: catalog?.sequence ?? 0,
+            expectedSlotCRC: entry?.crc32 ?? 0,
+            enforceIdentity: entry != nil
+        ) { [weak self] result in
             guard let self else { return }
             self.themeBusy = false
             switch result {
-            case .success:
-                self.log("已切换主题槽位 #\(slot)，仪表将自动重启刷新资源")
+            case .success(let active):
+                self.log("已切换主题，当前启用 #\(active)，仪表将自动重启刷新资源")
                 self.refreshCatalog()
             case .failure(let error):
                 self.log("[ERR] 切换主题失败：\(error.localizedDescription)")
@@ -390,9 +551,19 @@ final class TftFlasherModel: ObservableObject {
         guard !themeBusy, !isFlashing else { return }
         let targetHost = host.trimmingCharacters(in: .whitespaces)
         guard !targetHost.isEmpty else { return }
+        if let catalog, slot == catalog.activeSlot {
+            alert("槽位 #\(slot) 正在使用中，请先切换到其他槽位再删除")
+            return
+        }
+        let entry = catalog?.slots.first { $0.slot == slot }
         themeBusy = true
         log("删除主题槽位 #\(slot)")
-        mthClient.deleteTheme(host: targetHost, slot: slot) { [weak self] result in
+        mthClient.deleteTheme(
+            host: targetHost,
+            slot: slot,
+            expectedSeq: catalog?.sequence ?? 0,
+            expectedSlotCRC: entry?.crc32 ?? 0
+        ) { [weak self] result in
             guard let self else { return }
             self.themeBusy = false
             switch result {
@@ -404,6 +575,14 @@ final class TftFlasherModel: ObservableObject {
                 self.alert("删除主题失败：\(error.localizedDescription)")
             }
         }
+    }
+
+    /// Interrupted uploads leave `used` slots without the verified bit.
+    func slotStatusText(_ slot: MthProtocol.Slot, activeSlot: Int) -> String {
+        var parts: [String] = ["\(slot.slug) · \(ByteCountFormatter.string(fromByteCount: Int64(slot.size), countStyle: .file))"]
+        if slot.isPendingPromotion { parts.append("试跑未转正") }
+        if slot.slot == activeSlot { parts.append("使用中") }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: - Helpers
