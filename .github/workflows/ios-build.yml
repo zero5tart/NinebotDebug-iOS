@@ -13,7 +13,9 @@ permissions:
 jobs:
   build-ios:
     name: Build unsigned IPA
-    runs-on: macos-15
+    # macos-15 长期排队（macOS runner 容量不足，job 会被 cancelled），
+    # 改用 macos-14：Xcode 16 + iOS 18 SDK，本工程部署目标 iOS 16，兼容。
+    runs-on: macos-14
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
