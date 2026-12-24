@@ -40,6 +40,21 @@
 | （整合）/data 容量与文件管理 | `queryFsStat` / `listFsDir` / `deleteFsEntry`（op 48/49/50） | 容量进度条、一键清理残留、`/data` 目录浏览（仅 `/data/mios` 可删） |
 | （整合）固件包校验 | `validateTftOtaPackage` | D2X5 全量校验：四分区白名单、`.md5`、BES 尾部魔数、A7 MMU/PSRAM/ROMFS |
 
+## v2.9.1 移植说明
+
+- **MZMIX2024 配套刷写**：DIS v14 TFT R4 + TFT 菜单固件 v19.4 必须成对写入，否则车辆设置菜单无法通讯。
+- **新增方案**：VZ MIX（v3.2.7）、MZ1 30（v2.0.4，解速为「解速 + KW」）、MMax110MK2（2VDA，仅原厂包）。
+- **NZMIX**：原厂包回退到 V1.3.14，并新增第三方「加速紫色爆闪解25」入口。
+- **F90M**：上游补上 V2.5.11 原厂包，iOS 不再禁用原厂恢复。
+- 新增固件均标注为第三方用户上传，格式、板型兼容性与实车刷写结果尚未验证。
+- Android 的开屏故障动画与「恶世科技」水印属平台专属视觉，未移植；iOS 保留原有启动页。
+
+## v2.8.5 移植说明
+
+- MZMIX2024 合并为单一方案，删除上游已移除的 4 个时间电压资产及入口。
+- 新增 Fz3 110（36DB）、NZMIX、F90M / 老款 FZMix；修正 0WDA 与 0KDK 的自动方案映射。
+- NZMIX 的 V1.3.14 是第三方显示固件，不按普通速度解锁宣传。
+
 ## TFT Wi-Fi 刷写（整合 miosflasher）
 
 来源：**ampm801031-ux/ninebot-tft-miui-firmware** 的 Android 刷写工具 `miosflasher`（Release APK v1.6.5，未混淆）。
@@ -92,25 +107,10 @@ iOS 侧唯一保留的差异：**只允许删除 `/data/mios` 下、且非「MiO
 ### 验证状态
 
 - 协议层新增 11 条 v1.6.5 单测（HELLO maxBytes=0、槽位 verified、UDP 分页合并、FS_STAT、FS_LIST、路径规整、ENOSPC/NOMEM 文案、1 MB 上限），`swift test` **65/65 通过**；
-- iOS 编译通过（模拟器与 Release 同源配置），**尚未实机刷写**；
-- 待实机确认：热点能否被 iPhone 当普通 WPA2 加入、0xE3 等寄存器返回格式、UDP 优先的实际连通率、BEGIN 的批确认与回退语义。
+- iOS 编译通过（模拟器与 Release 同源配置），**已在 MZ3 30（Mz330）实机完成 TFT Wi-Fi 刷写**；
+- 待实机确认：0xE3 等寄存器返回格式的边界情况、UDP 优先的实际连通率、BEGIN 的批确认与回退语义、1 MB 主题包的上传耗时。
 
 固件与主题包不内置，请自行通过文档选择器导入（可先在 Finder / 文件 App 里共享到本 App）。
-
-### v2.9.1 移植说明
-
-- **MZMIX2024 配套刷写**：DIS v14 TFT R4 + TFT 菜单固件 v19.4 必须成对写入，否则车辆设置菜单无法通讯。
-- **新增方案**：VZ MIX（v3.2.7）、MZ1 30（v2.0.4，解速为「解速 + KW」）、MMax110MK2（2VDA，仅原厂包）。
-- **NZMIX**：原厂包回退到 V1.3.14，并新增第三方「加速紫色爆闪解25」入口。
-- **F90M**：上游补上 V2.5.11 原厂包，iOS 不再禁用原厂恢复。
-- 新增固件均标注为第三方用户上传，格式、板型兼容性与实车刷写结果尚未验证。
-- Android 的开屏故障动画与「恶世科技」水印属平台专属视觉，未移植；iOS 保留原有启动页。
-
-### v2.8.5 移植说明
-
-- MZMIX2024 合并为单一方案，删除上游已移除的 4 个时间电压资产及入口。
-- 新增 Fz3 110（36DB）、NZMIX、F90M / 老款 FZMix；修正 0WDA 与 0KDK 的自动方案映射。
-- NZMIX 的 V1.3.14 是第三方显示固件，不按普通速度解锁宣传。
 
 ## 目录
 
@@ -246,6 +246,7 @@ Token 权限：
 
 已在 **MZ3 30（已刷解限速）** 上完成实车验证：扫描、GATT 连接、Encryption2 预通信、车辆识别与认证均正常。
 **MZ110 2025（2PDD）** 已实车验证：复用 MZ MIX 25 的原厂 / 解速固件均可成功刷入。
+**MZ3 30（Mz330）** 已通过 iPhone 完成 TFT Wi-Fi 刷写（TCP 16868）。
 
 ### 本次修复：连接车机后闪退（2026-12）
 
@@ -263,4 +264,4 @@ Token 权限：
 - **bit-tiger-RX**：新增 MZ110 2025（2PDD）方案并完成 MZ110 实车验证，贡献实验性 DIS 固件读回探测（PR #1）— [bit-tiger-RX](https://github.com/bit-tiger-RX)
 - **ampm801031-ux**：TFT 2.5.15 固件/主题与 Android 刷写工具 `miosflasher`，本仓库的 TFT Wi-Fi 刷写、主题管理与 `/data` 文件管理按其 **v1.6.5** 协议复刻 — [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)
 
-本仓库在现有 iOS 移植版上修复了实车连接闪退问题，补充了一键出包流程，并完成 MZ3 30 实车验证。
+本仓库在现有 iOS 移植版上修复了实车连接闪退问题，补充了一键出包流程，完成 MZ3 30 实车验证与 TFT Wi-Fi 刷写。
