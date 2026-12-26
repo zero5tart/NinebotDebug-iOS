@@ -13,6 +13,7 @@ struct VehicleHandshakeView: View {
     @State private var prompt: FlashPrompt?
     @State private var showProfilePicker = false
     @State private var showLightingSheet = false
+    @State private var showF2ZMaker = false
     @State private var lightingZone = LightingProtocol.parking
     @State private var showProbeConfirm = false
 
@@ -52,6 +53,7 @@ struct VehicleHandshakeView: View {
             .sheet(isPresented: $showLightingSheet) {
                 LightingEditorSheet(zone: lightingZone, initial: model.lightingState(lightingZone))
             }
+            .sheet(isPresented: $showF2ZMaker) { F2ZLightingMakerSheet() }
             .sheet(isPresented: $importDIS) {
                 FirmwareImporter(tft: false) { url in
                     model.importFirmware(from: url, tft: false)
@@ -297,6 +299,21 @@ struct VehicleHandshakeView: View {
                 operation(.pBreath, icon: "lightbulb", title: "DIS · 菜单配套固件 v14 TFT R4",
                           detail: "双色灯效 · 爆闪 1–10 Hz · 0xF7 显示上限 · 配套 TFT 菜单 v19.4",
                           destructive: true)
+            }
+            if model.supportsF2ZLighting {
+                Divider()
+                Button {
+                    guard model.ota?.running != true else { return }
+                    showF2ZMaker = true
+                } label: {
+                    OperationRow(icon: "lightbulb.led",
+                                 title: "F2Z 110 Max 灯效固件包",
+                                 detail: "DIS 2401 · 低 P 档灯与行车灯 · 生成后填入本地 DIS",
+                                 badge: nil,
+                                 destructive: false)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.ota?.running == true)
             }
             if model.supportsMz3SpeedToggle {
                 Divider()

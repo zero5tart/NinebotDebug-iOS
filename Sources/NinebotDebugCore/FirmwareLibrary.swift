@@ -19,7 +19,7 @@ public enum FirmwareLibrary {
     public static let fz3_110 = "Fz3 110"
     public static let cz90 = "Cz90"
     public static let nzMix = "NZMIX"
-    public static let f90m = "F90M / 老款 FZMix"
+    public static let f90m = "F90M / Fz110 / 老款 FZMix"
     public static let vzMix = "VZ MIX"
     public static let mz1_30 = "MZ1 30"
 
@@ -79,7 +79,7 @@ public enum FirmwareLibrary {
     /// MZMIX2024 TFT v341 菜单固件 v19.4（电压/电流/功率 + 车辆设置）。
     /// 必须与 DIS v14 TFT R4 配套刷写，否则设置菜单无法通讯。
     public static let mzMixTftMenuAsset = "TFT_Z019CYX25E8C8297_v341_practical_v19_4_blueEncrypt.bin"
-    public static let mzMixTftMenuSha256 = "f18b363b4e31bec5e6acc3a830b90d7d8941900da47ac7914f30b1b695bedd76"
+    public static let mzMixTftMenuSha256 = "3fe2124b494fe8e9a001c9b6fc512995f04c1e97057f73c4704e0db46cd1bed0"
     public static let mzMixTftMenuEncryptedSize = 1_812_784
 
     // F2z 110（v865）：TFT v342、原厂、救砖、解速。
@@ -170,6 +170,11 @@ public enum FirmwareLibrary {
     public static let lightingFirmwareAsset = "DIS_v601_v4_Lighting_BLE_v14_Settings_TFT_R4_blueEncrypt.bin"
     public static let lightingFirmwareSha256 = "77c36de59ecd2dcea6e660bf70fddbd4611982922536879fa5ba96feeff4fd5c"
     public static let lightingFirmwareEncryptedSize = 392_968
+
+    /// F2z 110 Max DIS 2401 灯效底包（版本六明文镜像），由 App 改写参数后重新加密生成固件包。
+    public static let f2zLightingBaseAsset = "F2Z_110MAX_DIS_2401_lighting_base.bin"
+    public static let f2zLightingBaseSha256 = "eee3fe2abb4b8f6d9bfd48ee614c2651f0749c97040eb074fe95f327917fedaa"
+    public static let f2zLightingBaseSize = 430_156
 
     // MARK: - Profile predicates (Android: isMzMixProfile ...)
 
@@ -425,7 +430,10 @@ public enum FirmwareLibrary {
 
     public static func profile(forSerial serial: String?) -> String? {
         guard let serial, serial.count >= 4 else { return nil }
-        switch String(serial.prefix(4)).uppercased() {
+        let code = String(serial.prefix(4)).uppercased()
+        // Fz110 与 F90M 共用 DIS v2.5.11 及其 128 B 锁定 OTA 方案。
+        if code == "N9DF" || VehicleModelCatalog.isF90mSerial(serial) { return f90m }
+        switch code {
         case "0WDA": return mzMixV1
         case "4LDA", "4LDB": return mz3_30
         case "2PDE": return mzMix25
@@ -436,6 +444,7 @@ public enum FirmwareLibrary {
         case "36DC": return fz330
         case "36DB": return fz3_110
         case "0MDA": return cz90
+        case "N9DP": return f90m
         default: return nil
         }
     }
@@ -477,8 +486,8 @@ public enum FirmwareLibrary {
         case nzMixStockSha256: return "NZMIX DIS V1.3.14 原厂"
         case nzMixDisplaySha256: return "NZMIX DIS V1.3.14 第三方显示固件"
         case nzMixBoostSha256: return "NZMIX DIS \(nzMixBoostLabel)（第三方用户上传）"
-        case f90mStockSha256: return "F90M DIS V2.5.11 原厂"
-        case f90mSpeedSha256: return "F90M / 老款 FZMix DIS V2.5.11 第三方解速"
+        case f90mStockSha256: return "F90M / Fz110 / 老款 FZMix DIS V2.5.11 原厂"
+        case f90mSpeedSha256: return "F90M / Fz110 / 老款 FZMix DIS V2.5.11 解速"
         case vzMixStockSha256: return "VZ MIX DIS v3.2.7 原厂（第三方用户上传）"
         case vzMixSpeedSha256: return "VZ MIX DIS v3.2.7 解速（第三方用户上传）"
         case mz1StockSha256: return "MZ1 30 DIS v2.0.4 原厂（第三方用户上传）"

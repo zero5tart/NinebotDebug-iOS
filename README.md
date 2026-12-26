@@ -4,7 +4,7 @@
 
 - 原始 Android 实现（Java）：**EVWD1337** — [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug)
 - 本仓库：在现有 iOS 移植版基础上修复实车连接闪退、加入一键出包，并完成 MZ3 30 实车验证
-- 同步上游：EVWD1337 **v2.9.1**（DIS v14 TFT R4 与 TFT 菜单固件 v19.4、VZ MIX / MZ1 30 / MMax110MK2、NZMIX V1.3.14）
+- 同步上游：EVWD1337 **v2.9.2**（F2Z 110 Max 灯效固件生成、F90M/Fz110 共用锁定 OTA 方案、候选车型 N9DP/N9DF）
 - 已整合 **TFT 仪表 Wi-Fi 刷写工具**：参考 **ampm801031-ux** 的 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)（Android `miosflasher`，对齐 **v1.7.0**，刷写协议与 v1.6.5 一致）逆向复刻，独立成第二个标签页
 
 只包含 Android 工具本身的功能，不再合并投屏 / BFG 校准等其他项目。
@@ -27,6 +27,7 @@
 | 独立灯光设置（仅 MZMIX2024） | `LightingProtocol` v4（0xF1） | 单色 / 爆闪 / 呼吸 / 双色交替 / 彩虹，双 RGB 与 1–10 Hz 频率 |
 | DIS v14 TFT R4 + 显示上限控制 | `confirmPBreathFirmwareOta()` + `DisplayCapProtocol`（0xF7） | 同资产同 SHA-256；开关写入后独立回读，重启车辆后恢复关闭 |
 | TFT 菜单固件 v19.4 | TFT v341 practical v19.4 资产 | 仅 MZMIX2024；电压/电流/功率 + 车辆设置，需配套 DIS v14 TFT R4 |
+| F2Z 110 Max 灯效固件包 | `F2ZFirmwareGenerator` + `F2ZLightingFirmwareActivity` | 由版本六底包改写 P 档/行车灯参数并重加密，生成后填入「本地 DIS」走双确认写入 |
 | NZMIX 紫色爆闪 | `confirmDisNzMixBoostOta()` | 第三方「加速紫色爆闪解25」，仅 NZMIX 方案可见 |
 | OTA 剩余时间估算 | `updateOtaRemainingTime()`（平滑分包速率） | 同名逻辑，写在进度详情里 |
 | 自定义 DIS/TFT 固件导入 | `ACTION_OPEN_DOCUMENT` + SHA-256 | 文档选择器 + SHA-256 |
@@ -39,6 +40,15 @@
 | （整合）外置主题管理 | `ThemeUploadClient`（TCP/UDP 16869） | 目录 / 上传 / 切换 / 删除，MTH1 + NTM1，8 槽位、1 MB 上限、UDP 优先 + 断链续传 |
 | （整合）/data 容量与文件管理 | `queryFsStat` / `listFsDir` / `deleteFsEntry`（op 48/49/50） | 容量进度条、一键清理残留、`/data` 目录浏览（仅 `/data/mios` 可删） |
 | （整合）固件包校验 | `validateTftOtaPackage` | D2X5 全量校验：四分区白名单、`.md5`、BES 尾部魔数、A7 MMU/PSRAM/ROMFS |
+
+## v2.9.2 移植说明
+
+- **F2Z 110 Max 灯效包制作**：内置 DIS 2401 版本六底包（430,156 B，SHA 校验），只改写 P 档/行车灯的 20 个配置字与容器 CRC，再用原厂 TEA 重新加密；默认参数生成的包 SHA-256 与上游一致。
+- 生成结果写入「本地 DIS」槽位，沿用原有双确认写入；若当前不是 F2z 110 Max（0KDK），生成与写入都会被阻止。
+- **DIS 分片改为 `DisOtaPlan`**：MTU ≥ 240 时走 224 B 扇区对齐快传；F90M / Fz110 强制 128 B（密钥只在 1024 倍数包边界推进）。
+- **车型目录**：新增 `N9DP → Fz110`、`N9DF → F90M`，两者共用 DIS v2.5.11 方案；F90M 系列在扫描与连接界面只显示 `****后四位`，扫描标签不再附带代号。
+- **TFT v19.4 资产更新**：同名资产内容变化，SHA-256 已同步为 `3fe2124b…`。
+- 免责页移除末行的固件测试与 FZ330 致谢信息。
 
 ## v2.9.1 移植说明
 
@@ -131,7 +141,7 @@ iOS 侧唯一保留的差异：**只允许删除 `/data/mios` 下、且非「MiO
 
 ### 验证状态
 
-- 协议层新增 11 条 v1.6.5 单测（HELLO maxBytes=0、槽位 verified、UDP 分页合并、FS_STAT、FS_LIST、路径规整、ENOSPC/NOMEM 文案、1 MB 上限），`swift test` **65/65 通过**；
+- 协议层新增 11 条 v1.6.5 单测（HELLO maxBytes=0、槽位 verified、UDP 分页合并、FS_STAT、FS_LIST、路径规整、ENOSPC/NOMEM 文案、1 MB 上限），`swift test` **77/77 通过**；
 - 已对上游 v1.7.0 APK 反编译比对，协议类与 v1.6.5 完全一致，iOS 端无需改动；
 - iOS 编译通过（模拟器与 Release 同源配置），**已在 MZ3 30（Mz330）实机完成 TFT Wi-Fi 刷写**；
 - 待实机确认：0xE3 等寄存器返回格式的边界情况、UDP 优先的实际连通率、BEGIN 的批确认与回退语义、1 MB 主题包的上传耗时。
@@ -161,7 +171,7 @@ ios/NinebotDebug/             应用层（CoreBluetooth + SwiftUI）
   MthClient.swift             主题会话（16869，UDP 优先 / TCP 兜底，续传 + /data 文件管理）
   TftFlasherModel.swift       「TFT 刷机」页状态机（容量、残留清理、槽位身份、文件浏览）
   UI/                         新界面（SwiftUI，含独立 TftFlasherView）
-  Resources/                  38 个内置 DIS/TFT/灯效固件（含 VZ MIX、MZ1 30、MMax110MK2、TFT v19.4、DIS v14）
+  Resources/                  39 个内置 DIS/TFT/灯效固件（含 F2Z 灯效底包、TFT v19.4、DIS v14）
 Tests/NinebotDebugCoreTests/  Java 生成的逐字节向量 + 目录/帧测试 + TFT Wi-Fi 协议测试
 docs/PORTING.md               逐文件对照与平台差异
 ```
@@ -263,10 +273,10 @@ Token 权限：
 
 | 项 | 结果 |
 |---|---|
-| `swift test` | **65/65 通过**（Java 向量 + 目录 + 帧 + ACK + 灯效 v4 + 0xF7 + MZ3 开关 + 读回探测 + MD5/SHA-1 + TFT Wi-Fi 协议 23 条） |
+| `swift test` | **77/77 通过**（Java 向量 + 目录 + 帧 + ACK + 灯效 v4 + 0xF7 + MZ3 开关 + 读回探测 + MD5/SHA-1 + TFT Wi-Fi 协议 23 条） |
 | iOS 编译 | Xcode 27.2 / iOS SDK 27.2 · **BUILD SUCCEEDED** |
-| 固件资源 | 38 个 .bin 已进 bundle（TFT Wi-Fi 固件与主题包不内置，需本地导入） |
-| IPA SHA-256 | 本地构建示例 `83e4cbaf168352dc5558302d0a283eb3da3de65c040abc05453b5ed1ab94e186`（CI 产物 SHA 见 Release 附件） |
+| 固件资源 | 39 个 .bin 已进 bundle（TFT Wi-Fi 固件与主题包不内置，需本地导入） |
+| IPA SHA-256 | 本地构建示例 `b405151fa1d97448cbdcb2e9e05915ea71529a021f72c4e419daae1f9c1704fd`（CI 产物 SHA 见 Release 附件） |
 
 ## 实车验证
 

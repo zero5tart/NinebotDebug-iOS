@@ -161,6 +161,8 @@ final class VehicleHandshakeModel: ObservableObject {
     /// MMax110MK2 只提供原厂包，没有独立的解速固件。
     var supportsSpeedFirmware: Bool { FirmwareLibrary.hasSpeedFirmware(selectedFirmware) }
     var showsNzMixBoost: Bool { FirmwareLibrary.isNzMixProfile(selectedFirmware) }
+    /// F2z 110 Max 的 DIS 2401 灯效包制作入口。
+    var supportsF2ZLighting: Bool { FirmwareLibrary.isF2z110MaxProfile(selectedFirmware) }
     var showsF2zRescue: Bool { FirmwareLibrary.isF2z110Profile(selectedFirmware) }
     var tftTitle: String {
         if FirmwareLibrary.isMz3Profile(selectedFirmware)
@@ -414,7 +416,9 @@ final class VehicleHandshakeModel: ObservableObject {
                     Task { @MainActor [weak self] in self?.finishOTA(result) }
                 }
             } else {
-                client.startDisOta(firmware: bytes, listener: self) { result in
+                client.startDisOta(firmware: bytes,
+                                   f90mProfile: FirmwareLibrary.isF90mProfile(selectedFirmware),
+                                   listener: self) { result in
                     Task { @MainActor [weak self] in self?.finishOTA(result) }
                 }
             }
@@ -605,6 +609,11 @@ final class VehicleHandshakeModel: ObservableObject {
                                 title: "\(selectedFirmware) TFT 原厂固件", tft: true)
         case .customDIS:
             guard let firmware = customDIS else { throw FlashError.unsupported("尚未选择自定义 DIS 固件") }
+            // 生成的 F2Z DIS 2401 灯效包只适用于 F2z 110 Max。
+            if firmware.name.hasPrefix("F2Z110MAX_DIS2401_"),
+               !FirmwareLibrary.isF2z110MaxProfile(selectedFirmware) {
+                throw FlashError.unsupported("F2Z DIS 2401 灯效包仅适用于 F2z 110 Max，已阻止写入")
+            }
             return FirmwareJob(title: firmware.name, tft: false, bytes: firmware.bytes)
         case .customTFT:
             guard let firmware = customTFT else { throw FlashError.unsupported("尚未选择自定义 TFT 固件") }
@@ -648,6 +657,40 @@ final class VehicleHandshakeModel: ObservableObject {
             case .sizeMismatch(let name): return "内置固件大小不正确：\(name)"
             case .hashMismatch(let name): return "内置固件 SHA-256 不匹配：\(name)"
             }
+        }
+    }
+
+    // MARK: - F2Z 110 Max DIS 2401 lighting package
+
+    /// 由内置版本六底包生成灯效包，填入「本地 DIS」槽位，随后走原有双确认写入流程。
+    func generateF2ZLightingFirmware(_ config: F2ZFirmwareGenerator.Config) {
+        guard FirmwareLibrary.isF2z110MaxProfile(selectedFirmware) else {
+            alertMessage = "F2Z 灯效包仅适用于 F2z 110 Max / DIS 2401。"
+            return
+        }
+        if let serial = identity?.serial, !serial.hasPrefix("0KDK") {
+            alertMessage = "当前连接车辆不是 0KDK F2z 110 Max，已停止生成灯效包。"
+            return
+        }
+        do {
+            guard let url = FirmwareLibrary.assetURL(FirmwareLibrary.f2zLightingBaseAsset) else {
+                throw FlashError.missingAsset(FirmwareLibrary.f2zLightingBaseAsset)
+            }
+            let base = [UInt8](try Data(contentsOf: url))
+            let result = try F2ZFirmwareGenerator.generate(base: base, config: config)
+            customDIS = LocalFirmware(name: result.fileName, sha256: result.sha256, bytes: Data(result.bytes))
+            log("[F2Z LIGHTING] generated name=\(result.fileName) size=\(result.bytes.count) "
+                + "sha256=\(result.sha256) config=\(result.summary)")
+            status("已填入 F2z 110 Max DIS 2401 灯效包；按原版双确认流程写入")
+            alertMessage = "目标车型：F2z 110 Max（0KDK）/ DIS 2401 半彩屏\n"
+                + "文件：\(result.fileName)\n"
+                + "大小：\(result.bytes.count) B\n"
+                + "配置：\(result.summary)\n\n"
+                + "此包不适用于 F2z 110 v865 或其他车型 / 屏幕版本。"
+                + "写入前请再次核对实车型号，并准备原厂恢复固件。"
+        } catch {
+            status("生成灯效包失败：\(error.localizedDescription)")
+            alertMessage = "生成灯效包失败：\(error.localizedDescription)"
         }
     }
 

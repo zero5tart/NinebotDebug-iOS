@@ -41,9 +41,6 @@ struct DisclaimerView: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    Text("固件测试：恒归雨、荧　·　FZ330 固件：兵尐")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
                 }
                 .font(.system(size: 15))
                 .lineSpacing(4)
@@ -104,6 +101,123 @@ struct LogSheet: View {
                 ShareSheet(items: [model.logText])
             }
         }
+    }
+}
+
+// MARK: - F2Z 110 Max DIS 2401 lighting package maker
+
+struct F2ZLightingMakerSheet: View {
+    @EnvironmentObject private var model: VehicleHandshakeModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var parkingMode = 2
+    @State private var parkingShift = 3
+    @State private var parkingColor = Color(hex: 0xFFFF69B4)
+    @State private var runningEnabled = true
+    @State private var runningMode = 2
+    @State private var runningShift = 3
+    @State private var runningColor = Color(hex: 0xFF87CEFA)
+    @State private var displayEnabled = true
+
+    private static let shifts: [(label: String, value: Int)] = [
+        ("0.5 秒", 1), ("1 秒", 2), ("2 秒", 3), ("4 秒", 4), ("8 秒", 5)
+    ]
+
+    private var config: F2ZFirmwareGenerator.Config {
+        F2ZFirmwareGenerator.Config(
+            parkingMode: parkingMode,
+            parkingShift: parkingShift,
+            parkingColor: parkingColor.hexWord.map { $0 & 0xFFFFFF } ?? 0xFFFF69B4,
+            runningEnabled: runningEnabled,
+            runningMode: runningMode,
+            runningShift: runningShift,
+            runningColor: runningColor.hexWord.map { $0 & 0xFFFFFF } ?? 0xFF87CEFA,
+            displayEnabled: displayEnabled
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    GroupBox("1 · 低 P 档灯") {
+                        VStack(spacing: 12) {
+                            modePicker(title: "灯效模式", selection: $parkingMode)
+                            shiftPicker(title: "呼吸周期", selection: $parkingShift)
+                            ColorPicker("主颜色", selection: $parkingColor, supportsOpacity: false)
+                        }
+                        .padding(.vertical, 4)
+                    }
+
+                    GroupBox("2 · 正常行车灯") {
+                        VStack(spacing: 12) {
+                            Toggle("启用行车灯", isOn: $runningEnabled)
+                            if runningEnabled {
+                                modePicker(title: "灯效模式", selection: $runningMode)
+                                shiftPicker(title: "呼吸周期", selection: $runningShift)
+                                ColorPicker("主颜色", selection: $runningColor, supportsOpacity: false)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+
+                    GroupBox("3 · 速度显示与固件包") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Toggle("保持 2401 底包速度显示（默认）", isOn: $displayEnabled)
+                            Text("关闭可恢复 25 km/h 显示限制。")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(F2ZFirmwareGenerator.summary(config))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    }
+
+                    Text("生成的固件包只会填入「本地 DIS」槽位，仍需走原有双确认写入流程。仅适用于 F2z 110 Max（0KDK）/ DIS 2401。")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.warning)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button {
+                        model.generateF2ZLightingFirmware(config)
+                        dismiss()
+                    } label: {
+                        Text("生成灯效固件包")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.accent)
+                }
+                .padding(20)
+            }
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle("F2Z 110 Max 灯效包")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func modePicker(title: String, selection: Binding<Int>) -> some View {
+        Picker(title, selection: selection) {
+            Text("常亮").tag(0)
+            Text("呼吸").tag(2)
+        }
+        .pickerStyle(.segmented)
+    }
+
+    private func shiftPicker(title: String, selection: Binding<Int>) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(Self.shifts, id: \.value) { item in
+                Text(item.label).tag(item.value)
+            }
+        }
+        .pickerStyle(.menu)
     }
 }
 

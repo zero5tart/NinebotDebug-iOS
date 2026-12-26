@@ -33,12 +33,14 @@ public enum VehicleModelCatalog {
         Entry(code: "0KDK", name: "F2z110 MAX"),
         Entry(code: "0MDA", name: "Cz90"),
         Entry(code: "26DA", name: "Fz1 60"),
+        Entry(code: "N9DP", name: "Fz110"),
         Entry(code: "36DC", name: "Fz3 30"),
         Entry(code: "36DB", name: "Fz3 110"),
         Entry(code: "3QDB", name: "Fz5 110"),
         Entry(code: "4LDA", name: "Mz3 30"),
         Entry(code: "4LDB", name: "Mz3 30闪骑"),
-        Entry(code: "2HDC", name: "N3 70c")
+        Entry(code: "2HDC", name: "N3 70c"),
+        Entry(code: "N9DF", name: "F90M")
     ]
 
     public static func find(_ advertisedSerial: String?) -> Match? {
@@ -61,7 +63,22 @@ public enum VehicleModelCatalog {
 
     public static func scanLabel(_ advertisedSerial: String?) -> String? {
         guard let match = find(advertisedSerial) else { return nil }
+        // F90M 系列不展示代号，避免把广播前缀当作车型要求。
+        if isF90mSerial(advertisedSerial) { return match.displayName }
         return "\(match.displayName) (\(match.code))"
+    }
+
+    /// F90M / Fz110 共用 DIS v2.5.11 与 128 B 锁定 OTA 方案。
+    public static func isF90mSerial(_ serial: String?) -> Bool {
+        displayName(serial) == "F90M"
+    }
+
+    /// 连接/扫描列表展示名：F90M 只显示后四位，避免暴露完整序列号。
+    public static func visibleDeviceName(_ advertisedName: String?) -> String {
+        guard let advertisedName, !advertisedName.isEmpty else { return "" }
+        guard isF90mSerial(advertisedName) else { return advertisedName }
+        let serial = normalize(advertisedName)
+        return serial.count < 8 ? "****" : "****" + String(serial.suffix(4))
     }
 
     public static func isKnownSerial(_ advertisedSerial: String?) -> Bool {

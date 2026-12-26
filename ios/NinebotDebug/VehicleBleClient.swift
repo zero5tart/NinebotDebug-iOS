@@ -152,7 +152,7 @@ public final class VehicleBleClient: NSObject {
             dispatchFailure("蓝牙广播名称不可用，无法派生 Encryption2 初始密钥")
             return
         }
-        listener?.onLog("selected_device_name=\(deviceName)")
+        listener?.onLog("selected_device_name=\(VehicleModelCatalog.visibleDeviceName(deviceName))")
         listener?.onStatus("正在建立 GATT 连接…")
 
         cbQueue.async {
@@ -742,6 +742,7 @@ public final class VehicleBleClient: NSObject {
 
     public func startDisOta(
         firmware: [UInt8],
+        f90mProfile: Bool = false,
         listener otaListener: DisOtaListener,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
@@ -757,10 +758,15 @@ public final class VehicleBleClient: NSObject {
             completion(.failure(Failure.message("DIS 固件为空")))
             return
         }
+        let mtu = currentMtu()
+        let serialValue = stateQueue.sync { self.serial }
         stateQueue.async { self.otaInProgress = true }
         workQueue.async {
             do {
-                try self.runDisOta(firmware: firmware, listener: otaListener)
+                try self.runDisOta(firmware: firmware,
+                                   plan: DisOtaPlan(firmware: firmware, mtu: mtu,
+                                                    f90mProfile: f90mProfile, serial: serialValue),
+                                   listener: otaListener)
                 self.stateQueue.async { self.otaInProgress = false }
                 completion(.success(()))
             } catch {
@@ -768,6 +774,12 @@ public final class VehicleBleClient: NSObject {
                 completion(.failure(error))
             }
         }
+    }
+
+    /// 协商后的 ATT MTU。iOS 只能从写长度反推：写长度 + 3。
+    private func currentMtu() -> Int {
+        guard let peripheral else { return 23 }
+        return max(23, peripheral.maximumWriteValueLength(for: writeType) + 3)
     }
 
     public func startTftOta(
@@ -800,10 +812,10 @@ public final class VehicleBleClient: NSObject {
         }
     }
 
-    private func runDisOta(firmware: [UInt8], listener: DisOtaListener) throws {
+    private func runDisOta(firmware: [UInt8], plan: DisOtaPlan, listener: DisOtaListener) throws {
         let crc = NinebotFrames.iapCRC(firmware)
-        let packetCount = (firmware.count + NinebotFrames.disIAPLength - 1) / NinebotFrames.disIAPLength
-        listener.onStage("DIS OTA：trans_mode=1，IAP BEGIN，size=\(firmware.count)，packets=\(packetCount)")
+        let packetCount = plan.packetCount
+        listener.onStage("DIS OTA：\(plan.modeLabel)，size=\(firmware.count)，packets=\(packetCount)")
 
         let begin = try iapRequest(
             board: NinebotFrames.boardDIS,
@@ -819,15 +831,7 @@ public final class VehicleBleClient: NSObject {
         var packetIndex = 0
         var retryCount = 0
         while packetIndex < packetCount {
-            let offset = packetIndex * NinebotFrames.disIAPLength
-            let length = min(NinebotFrames.disIAPLength, firmware.count - offset)
-            var chunk = Array(firmware[offset..<(offset + length)])
-            if chunk.count < NinebotFrames.disIAPLength {
-                chunk.append(contentsOf: [UInt8](
-                    repeating: 0,
-                    count: NinebotFrames.disIAPLength - chunk.count
-                ))
-            }
+            let chunk = plan.packet(packetIndex)
 
             let response = try iapRequest(
                 board: NinebotFrames.boardDIS,
@@ -835,7 +839,7 @@ public final class VehicleBleClient: NSObject {
                 index: UInt8(packetIndex & 0xFF),
                 data: chunk,
                 timeout: NinebotFrames.disWriteTimeout,
-                stage: "DIS IAP WRITE \(packetIndex)",
+                stage: "DIS IAP WRITE \(packetIndex + 1)",
                 minimumAckIndex: -1
             )
             let status = response[6]
@@ -845,7 +849,7 @@ public final class VehicleBleClient: NSObject {
                 continue
             }
             if status != 0 {
-                throw Failure.message("DIS IAP WRITE 失败，status=\(status)，packet=\(packetIndex)")
+                throw Failure.message("DIS IAP WRITE 失败，status=\(status)，packet=\(packetIndex + 1)/\(packetCount)")
             }
             retryCount = 0
             let completed = packetIndex + 1

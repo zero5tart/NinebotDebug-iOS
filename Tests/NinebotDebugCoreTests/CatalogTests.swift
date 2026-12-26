@@ -7,7 +7,19 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(VehicleModelCatalog.displayName("0WDA00000000000"), "MzMIX 2024")
         XCTAssertEqual(VehicleModelCatalog.displayName("2PDD00000000000"), "Mz110 2025")
         XCTAssertEqual(VehicleModelCatalog.displayName("36DB00000000000"), "Fz3 110")
+        XCTAssertEqual(VehicleModelCatalog.displayName("N9DP00000000000"), "Fz110")
+        XCTAssertEqual(VehicleModelCatalog.displayName("N9DF00000000000"), "F90M")
         XCTAssertNil(VehicleModelCatalog.displayName("ZZZZ"))
+    }
+
+    func testF90mMasking() {
+        XCTAssertTrue(VehicleModelCatalog.isF90mSerial("N9DF00000001234"))
+        XCTAssertFalse(VehicleModelCatalog.isF90mSerial("N9DP00000001234"))
+        XCTAssertEqual(VehicleModelCatalog.visibleDeviceName("N9DF00000001234"), "****1234")
+        XCTAssertEqual(VehicleModelCatalog.visibleDeviceName("0WDAB2422J3513"), "0WDAB2422J3513")
+        // F90M 不展示四位代号。
+        XCTAssertEqual(VehicleModelCatalog.scanLabel("N9DF00000001234"), "F90M")
+        XCTAssertEqual(VehicleModelCatalog.scanLabel("4LDA00000000000"), "Mz3 30 (4LDA)")
     }
 
     func testCandidateFilter() {
@@ -31,6 +43,8 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(FirmwareLibrary.profile(forSerial: "36DB00000000000"), FirmwareLibrary.fz3_110)
         XCTAssertEqual(FirmwareLibrary.profile(forSerial: "0MDA00000000000"), FirmwareLibrary.cz90)
         XCTAssertEqual(FirmwareLibrary.profile(forSerial: "2VDA00000000000"), FirmwareLibrary.mmax110Mk2)
+        XCTAssertEqual(FirmwareLibrary.profile(forSerial: "N9DP00000000000"), FirmwareLibrary.f90m)
+        XCTAssertEqual(FirmwareLibrary.profile(forSerial: "N9DF00000000000"), FirmwareLibrary.f90m)
         XCTAssertNil(FirmwareLibrary.profile(forSerial: "ZZZZ00000000000"))
     }
 }
@@ -91,7 +105,7 @@ final class FirmwareLibraryTests: XCTestCase {
         // TFT 菜单固件 v19.4。
         XCTAssertEqual(FirmwareLibrary.mzMixTftMenuEncryptedSize, 1_812_784)
         XCTAssertEqual(FirmwareLibrary.mzMixTftMenuSha256,
-                       "f18b363b4e31bec5e6acc3a830b90d7d8941900da47ac7914f30b1b695bedd76")
+                       "3fe2124b494fe8e9a001c9b6fc512995f04c1e97057f73c4704e0db46cd1bed0")
     }
 
     func testThirdPartyFlag() {
