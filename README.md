@@ -5,7 +5,7 @@
 - 原始 Android 实现（Java）：**EVWD1337** — [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug)
 - 本仓库：在现有 iOS 移植版基础上修复实车连接闪退、加入一键出包，并完成 MZ3 30 实车验证
 - 同步上游：EVWD1337 **v2.9.1**（DIS v14 TFT R4 与 TFT 菜单固件 v19.4、VZ MIX / MZ1 30 / MMax110MK2、NZMIX V1.3.14）
-- 已整合 **TFT 仪表 Wi-Fi 刷写工具**：参考 **ampm801031-ux** 的 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)（Android `miosflasher`，对齐 **v1.6.5**）逆向复刻，独立成第二个标签页
+- 已整合 **TFT 仪表 Wi-Fi 刷写工具**：参考 **ampm801031-ux** 的 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)（Android `miosflasher`，对齐 **v1.7.0**，刷写协议与 v1.6.5 一致）逆向复刻，独立成第二个标签页
 
 只包含 Android 工具本身的功能，不再合并投屏 / BFG 校准等其他项目。
 
@@ -57,7 +57,7 @@
 
 ## TFT Wi-Fi 刷写（整合 miosflasher）
 
-来源：**ampm801031-ux/ninebot-tft-miui-firmware** 的 Android 刷写工具 `miosflasher`（Release APK v1.6.5，未混淆）。
+来源：**ampm801031-ux/ninebot-tft-miui-firmware** 的 Android 刷写工具 `miosflasher`（Release APK **v1.7.0**，16,628,038 B，SHA-256 `4FBC9A40FF43FA5795114BAC13BAA8865D7868EBF4BA639447410F0E93B44071`，未混淆）。
 本仓库把它的三条链路逐个逆向后复刻进 iOS，并作为**独立标签页**（「TFT 刷机」）与原有「调试」页完全隔离，
 共用同一条 BLE 连接与 Encryption2 会话。
 
@@ -84,7 +84,32 @@ Android 用 `WifiP2pManager`（Wi-Fi Direct）与仪表建链，iOS **没有**�
 
 所有校验都在本机完成，包不合法时不会向仪表发送任何字节；刷写入口保留两层确认。
 
-### v1.6.5 增量（本次同步）
+### v1.7.0 增量（本次同步：协议零变更）
+
+上游 2026-12-26 发布 v1.7.0，改动全部落在**固件与主题资产**，`miosflasher` 的通信层没有变化。反编译 v1.7.0 APK 后逐文件比对：
+
+| 反编译类 | 与 v1.6.5 比对 |
+|---|---|
+| `ThemeUploadClient`（MTH1 16869） | **完全一致** |
+| `WifiTftOtaClient`（TFT-WiFi 16868） | **完全一致** |
+| `VehicleBleClient` / `NinebotEncryption2` / `VehicleModelCatalog` | **完全一致** |
+| `MainActivity` | 仅版本号、内置固件大小/SHA-256 与提示文案（9 处），无功能改动 |
+
+同时 APK 内置资产已更新，可供校验自己手上的包：
+
+| 资产 | 大小 | 说明 |
+|---|---:|---|
+| `assets/mios-tft.bin` | 4,156,779 B | v1.7.0 四分区 A/B 固件（SHA-256 `3BF0D7548CEE21C1129E62CE8E591570EDC0DCAECDFAD8F0909A10778386FDED`） |
+| `xiaomi_os.ntm` | 868,600 B | 小米澎湃 OS · 光域（新增 SU7 Ultra 赛道测速弹射秒表、四栏功率/电压卡片、`Wh/km` 平均能耗） |
+| `bmw_id8.ntm` | 961,528 B | BMW iDrive 8（v1.7.0 最大主题，仍在 1 MB 上限内） |
+| `ktm_track_big.ntm` | 495,280 B | KTM 赛道 · 大数字 |
+| `eva_system01.ntm` | 473,620 B | EVA 战术蜂窝 |
+
+因此 iOS 端**无需修改协议代码**：MTH1/NTM1、`/data` 容量与文件管理、1 MB 主题上限、UDP 优先与断点续传均已覆盖 v1.7.0。
+v1.7.0 新增的 `EXT 290..296`（自定义键短/长按、行驶能耗）属主题渲染侧寄存器，附录 `0x91→0x94` 扩展读由车机固件内部完成，均不经过手机端协议。
+固件/主题包按本仓库约定不内置，导入上游最新资产即可获得 v1.7.0 全部特性。
+
+### v1.6.5 增量
 
 上游把 `miosflasher` 更新到 v1.6.5，主题链路（16869）协议有明显扩展，iOS 侧按反编译结果逐条对齐：
 
@@ -107,6 +132,7 @@ iOS 侧唯一保留的差异：**只允许删除 `/data/mios` 下、且非「MiO
 ### 验证状态
 
 - 协议层新增 11 条 v1.6.5 单测（HELLO maxBytes=0、槽位 verified、UDP 分页合并、FS_STAT、FS_LIST、路径规整、ENOSPC/NOMEM 文案、1 MB 上限），`swift test` **65/65 通过**；
+- 已对上游 v1.7.0 APK 反编译比对，协议类与 v1.6.5 完全一致，iOS 端无需改动；
 - iOS 编译通过（模拟器与 Release 同源配置），**已在 MZ3 30（Mz330）实机完成 TFT Wi-Fi 刷写**；
 - 待实机确认：0xE3 等寄存器返回格式的边界情况、UDP 优先的实际连通率、BEGIN 的批确认与回退语义、1 MB 主题包的上传耗时。
 
@@ -262,6 +288,6 @@ Token 权限：
 
 - **EVWD1337**：原始 Android（Java）实现与协议/固件资料 — [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug)
 - **bit-tiger-RX**：新增 MZ110 2025（2PDD）方案并完成 MZ110 实车验证，贡献实验性 DIS 固件读回探测（PR #1）— [bit-tiger-RX](https://github.com/bit-tiger-RX)
-- **ampm801031-ux**：TFT 2.5.15 固件/主题与 Android 刷写工具 `miosflasher`，本仓库的 TFT Wi-Fi 刷写、主题管理与 `/data` 文件管理按其 **v1.6.5** 协议复刻 — [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)
+- **ampm801031-ux**：TFT 2.5.15 固件/主题与 Android 刷写工具 `miosflasher`，本仓库的 TFT Wi-Fi 刷写、主题管理与 `/data` 文件管理按其 **v1.7.0** 协议复刻 — [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)
 
 本仓库在现有 iOS 移植版上修复了实车连接闪退问题，补充了一键出包流程，完成 MZ3 30 实车验证与 TFT Wi-Fi 刷写。

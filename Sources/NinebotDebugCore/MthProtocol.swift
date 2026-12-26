@@ -1,7 +1,8 @@
 import Foundation
 
 /// MTH1 request/response protocol of the TFT theme service (TCP/UDP 16869),
-/// reverse engineered from `com.mios.flasher.ThemeUploadClient` v1.6.5.
+/// reverse engineered from `com.mios.flasher.ThemeUploadClient` (v1.6.5 and
+/// v1.7.0 are byte-identical in this class).
 ///
 /// Packet: `"MTH1" | ver=1 | op | slot | status | reqId | offset | length |
 /// crc32 | payload` (all integers little endian). TCP prefixes every packet
